@@ -384,6 +384,29 @@ app.whenReady().then(async () => {
     ui.reduceMotion=true;window.panelPlayer.isPlaying=false;window.panelPlayer.positionMs=5000;
     appearanceButton.click();await Vue.nextTick();await window.panelWait(80);
     const drawer=document.querySelector('.player-appearance-drawer');
+    const card=drawer.querySelector('.player-background-options [aria-checked=false]');
+    const selectedCard=drawer.querySelector('.player-background-options [aria-checked=true]');
+    const coverCard=drawer.querySelector('.player-cover-options [aria-checked=false]');
+    const select=drawer.querySelector('.ep-select');
+    const border=element=>getComputedStyle(element).borderTopColor;
+    const normalBorder=border(card);
+    const reference=document.body.appendChild(document.createElement('input'));
+    reference.className='ep-input';reference.hidden=true;
+    reference.style.color='var(--color-primary)';
+    const accent=getComputedStyle(reference).color;
+    if(border(selectedCard)!==accent)throw Error('The current background uses the accent border');
+    const stopGlass=PanelCheck.mountGlassComponentEffects();
+    try{
+      if(ui.systemBackground!=='none')throw Error('The glass border test requires no system background');
+      for(const control of [card,coverCard,select]){
+        if(border(control)!==border(reference))
+          throw Error('Player appearance controls use the same Liquid Glass border as other controls: '+control.className+' '+border(control)+' vs '+border(reference));
+      }
+      if(border(selectedCard)!==accent)throw Error('The active background keeps its accent border in Liquid Glass');
+    }finally{
+      stopGlass();reference.remove();
+    }
+    if(border(card)!==normalBorder)throw Error('Disabling Liquid Glass restores the normal appearance border');
     const tab=label=>[...drawer.querySelectorAll('.appearance-tabs button')].find(button=>button.textContent.trim()===label);
     tab(zh.settings.groups.lyricVisuals).click();await Vue.nextTick();
     const slider=drawer.querySelector('input[aria-label="'+zh.playerPanel.lyricHighlightPosition+'"]');

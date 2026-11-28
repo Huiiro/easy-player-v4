@@ -26,6 +26,7 @@ ${scope} {
   --ep-menu-glass-bg: color-mix(in srgb, var(--color-bg) 12%, transparent) !important;
   --ep-menu-glass-text: var(--color-text) !important;
   --ep-surface-shadow: ${token('--ep-glass-surface-shadow')} !important;
+  --ep-studio-control-border: ${token('--ep-glass-control-border')};
   --ep-progress-fill: ${token('--ep-glass-track-fill')} !important;
   --ep-switch-inactive: ${token('--ep-glass-switch-inactive')} !important;
   --ep-switch-thumb: ${token('--ep-glass-switch-thumb')} !important;
@@ -58,6 +59,9 @@ ${scope} :is(.ep-dialog-panel, .ep-drawer-panel, .ep-glass-panel) {
 }
 ${scope} .ep-drawer-panel {
   --ep-drawer-close-hover: color-mix(in srgb, var(--color-text) 12%, transparent);
+}
+${scope} .player-appearance-drawer {
+  --color-border: var(--ep-studio-control-border);
 }
 ${scope} :is(.ep-menu, .ep-popover, .ep-select-options, .ep-color-picker, .ep-message) {
   --ep-studio-surface-tint: ${token('--ep-glass-floating-tint')};

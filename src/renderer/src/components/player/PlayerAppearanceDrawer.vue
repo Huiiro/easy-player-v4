@@ -486,13 +486,9 @@ const playerCoverStyle = computed<PlayerCoverStyle>({
   align-self: center;
   line-height: 1.15;
 }
-.theme-option:hover,
-.theme-option.selected {
+.theme-option:hover {
   border-color: var(--color-primary);
   color: var(--color-primary);
-}
-.theme-option.selected {
-  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
 }
 .preview-window {
   display: flex;

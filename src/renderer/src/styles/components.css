@@ -238,6 +238,11 @@ html.mica-enabled:not(.dark)[data-window-material='mica'] .ep-footer {
 .ep-button--danger:where(:enabled):hover {
   background: var(--btn-danger-bg-hover);
 }
+.theme-option[role='radio'][aria-checked='true'] {
+  border-color: var(--color-primary);
+  background-color: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  color: var(--color-primary);
+}
 .ep-sidebar {
   background: var(--ep-sidebar-bg);
 }

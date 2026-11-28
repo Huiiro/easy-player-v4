@@ -510,6 +510,14 @@ app.whenReady().then(async () => {
       check(ui.resolvedAppearance.background.id==='plugin:builtin.theme.blackhole','Re-enabling a theme restores the saved background automatically');
       [...document.querySelectorAll('[role=radio]')].find(button=>button.textContent.includes('午夜')).click();await wait();
       check(ui.systemBackground==='plugin:example.midnight'&&rgb(getComputedStyle(document.documentElement).getPropertyValue('--color-bg')).slice(0,3).join(',')==='16,17,34','Third-party theme selection applies its palette through the real UI');
+      const selectedBackground=document.querySelector('.system-background-options [aria-checked=true]');
+      const backgroundStyle=getComputedStyle(selectedBackground);
+      const selectionSample=document.createElement('span');
+      selectionSample.style.cssText='display:none;color:var(--color-primary);background-color:color-mix(in srgb,var(--color-primary) 10%,transparent)';
+      selectedBackground.append(selectionSample);
+      const selectionStyle=getComputedStyle(selectionSample);
+      check(backgroundStyle.backgroundColor===selectionStyle.backgroundColor&&backgroundStyle.borderTopColor===selectionStyle.color&&backgroundStyle.color===selectionStyle.color&&backgroundStyle.boxShadow==='none','The global background uses the shared tinted selection and accent border without an outer ring');
+      selectionSample.remove();
       check(!document.querySelector('.declarative-theme-background canvas'),'CSS-only themes do not mount a canvas');
       const staticShader={...midnight,pluginId:'example.static-shader',revision:'static-fixture',data:{...midnight.data,shader:blackhole.data.shader},fragmentShader:'#version 300 es\\nprecision mediump float;\\nout vec4 color;\\nvoid main(){color=vec4(0.08,0.12,0.2,1.0);}'};
       activeThemes=[blackhole,midnight,staticShader];themeListener();await wait();
