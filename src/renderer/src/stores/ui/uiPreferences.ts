@@ -1,5 +1,6 @@
 import { isSystemBackground } from '@/components/background/systemBackgroundRegistry'
 import { resolveLiquidGlassSettings } from '@/services/liquidGlassProfile'
+import { resolvePlayerLyricPosition } from '@/utils/lyricsDisplay'
 import {
   resolvePlayerBgType,
   resolvePlayerBgTypeBeforeCheer,
@@ -33,6 +34,7 @@ export function deserializeUIPreferences(value: string): Record<string, unknown>
     playerCheerColors: resolvePlayerCheerColors(preferences.playerCheerColors),
     playerCheerLights: resolvePlayerCheerLights(preferences.playerCheerLights),
     playerLayout: preferences.playerLayout === 'bottom' ? 'bottom' : 'classic',
+    playerLyricPosition: resolvePlayerLyricPosition(preferences.playerLyricPosition),
     showPlayerAudioDetails:
       typeof preferences.showPlayerAudioDetails === 'boolean'
         ? preferences.showPlayerAudioDetails

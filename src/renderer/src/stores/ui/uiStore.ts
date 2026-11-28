@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { capturePreferenceDefaults } from '@/utils/preferenceDefaults'
-import { getAutomaticLyricsMetrics } from '@/utils/lyricsDisplay'
+import { getAutomaticLyricsMetrics, PLAYER_LYRIC_POSITION } from '@/utils/lyricsDisplay'
 import type { SongListColumns } from '@/utils/songListLayout'
 import { DEFAULT_FOOTER_LAYOUT, type FooterLayout } from '@/utils/footerLayout'
 import { applyCustomTheme, parseCustomTheme, type CustomTheme } from '@/services/customTheme'
@@ -134,6 +134,7 @@ export const UI_PREFERENCE_KEYS = [
   'preferWordTimedNetworkLyrics',
   'lyricsFontSize',
   'lyricsFontPadding',
+  'playerLyricPosition',
   'lyricsOffsetMs',
   'lyricsOffsetPerSong',
   'lyricsStyle',
@@ -518,6 +519,7 @@ export const useUIStore = defineStore(
     const preferWordTimedNetworkLyrics = ref(true)
     const lyricsFontSize = ref(2.4)
     const lyricsFontPadding = ref(30)
+    const playerLyricPosition = ref<number>(PLAYER_LYRIC_POSITION.defaultValue)
     const lyricsOffsetMs = ref(0)
     const lyricsOffsetPerSong = ref(true)
     const lyricsStyle = ref<'none' | 'glow' | 'follow'>('none')
@@ -1177,6 +1179,7 @@ export const useUIStore = defineStore(
       preferWordTimedNetworkLyrics,
       lyricsFontSize,
       lyricsFontPadding,
+      playerLyricPosition,
       lyricsOffsetMs,
       lyricsOffsetPerSong,
       lyricsStyle,

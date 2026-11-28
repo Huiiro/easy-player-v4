@@ -9,6 +9,7 @@ import BaseSwitch from '@/components/ui/BaseSwitch.vue'
 import { PlayerBgType, PlayerCoverStyle, PlayerCoverEffect } from '@/constants'
 import { useUIStore } from '@/stores/ui/uiStore'
 import { usePlayerStore } from '@/stores/player/playerStore'
+import { PLAYER_LYRIC_POSITION } from '@/utils/lyricsDisplay'
 import { useAppearanceFontOptions } from './useAppearanceFontOptions'
 import PlayerAppearanceSlider from './PlayerAppearanceSlider.vue'
 import PlayerCheerSettings from './PlayerCheerSettings.vue'
@@ -285,6 +286,13 @@ const playerCoverStyle = computed<PlayerCoverStyle>({
         :max="78"
         :step="3"
         @update:model-value="ui.setLyricsFontPadding"
+      />
+      <PlayerAppearanceSlider
+        v-model="ui.playerLyricPosition"
+        :label="t('playerPanel.lyricHighlightPosition')"
+        :value-text="`${ui.playerLyricPosition}%`"
+        :min="PLAYER_LYRIC_POSITION.min"
+        :max="PLAYER_LYRIC_POSITION.max"
       />
       <SettingRow class="appearance-action-row" :label="t('settings.autoAdjustLyricsDisplay')">
         <div class="flex items-center gap-1">

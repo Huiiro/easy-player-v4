@@ -1,3 +1,12 @@
+export const PLAYER_LYRIC_POSITION = { min: 15, max: 75, defaultValue: 25 } as const
+
+export function resolvePlayerLyricPosition(value: unknown): number {
+  const { min, max, defaultValue } = PLAYER_LYRIC_POSITION
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(max, Math.max(min, Math.round(value)))
+    : defaultValue
+}
+
 function windowSizeProgress(current: number, minimum: number, maximum: number): number {
   if (maximum <= minimum) return 1
   return Math.max(0, Math.min(1, (current - minimum) / (maximum - minimum)))

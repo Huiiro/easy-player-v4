@@ -46,9 +46,11 @@ const constants = load(
   { __APP_VERSION__: 'test', __APP_BUILD__: 'test' }
 )
 const liquidGlassProfile = load('src/renderer/src/services/liquidGlassProfile.ts')
+const lyricsDisplay = load('src/renderer/src/utils/lyricsDisplay.ts')
 const uiPreferenceMigration = load('src/renderer/src/stores/ui/uiPreferences.ts', {
   '@/components/background/systemBackgroundRegistry': backgroundRegistry,
   '@/services/liquidGlassProfile': liquidGlassProfile,
+  '@/utils/lyricsDisplay': lyricsDisplay,
   '@/constants': constants
 })
 let savedUiPreferences = null
@@ -64,7 +66,7 @@ const uiModule = load(
     pinia: Pinia,
     vue: { ...Vue, watch() {} },
     '@/utils/preferenceDefaults': defaults,
-    '@/utils/lyricsDisplay': load('src/renderer/src/utils/lyricsDisplay.ts'),
+    '@/utils/lyricsDisplay': lyricsDisplay,
     '@/utils/footerLayout': footer,
     '../../../../shared/shortcuts': shortcuts,
     '../../../../shared/metadataValues': load('src/shared/metadataValues.ts'),
@@ -144,6 +146,8 @@ assert.ok(uiModule.UI_PREFERENCE_KEYS.includes('playerLyricsFontFamily'))
 assert.equal(ui.playerLyricsFontFamily, '', 'lyrics follow interface fonts by default')
 assert.ok(uiModule.UI_PREFERENCE_KEYS.includes('playerLayout'))
 assert.equal(ui.playerLayout, 'classic', 'the original player layout remains the default')
+assert.ok(uiModule.UI_PREFERENCE_KEYS.includes('playerLyricPosition'))
+assert.equal(ui.playerLyricPosition, 25, 'highlighted lyrics retain the original anchor by default')
 assert.ok(uiModule.UI_PREFERENCE_KEYS.includes('showPlayerAudioDetails'))
 assert.equal(ui.showPlayerAudioDetails, true, 'song parameters remain visible by default')
 assert.ok(uiModule.UI_PREFERENCE_KEYS.includes('playerLyricsFontWeight'))
@@ -369,6 +373,26 @@ for (const linked of [undefined, true, false]) {
   assert.equal(restored.pinAudioControlsToHeader, true)
   assert.equal(restored.pinLightweightModeToHeader, false)
   Pinia.disposePinia(restartedPinia)
+}
+for (const [position, expected] of [
+  [undefined, 25],
+  [60, 60],
+  [47.4, 47],
+  [-10, 15],
+  [100, 75],
+  ['50', 25]
+]) {
+  savedUiPreferences = JSON.stringify({ playerLyricPosition: position })
+  const pinia = Pinia.createPinia().use(persisted)
+  Vue.createSSRApp({ render: () => null }).use(pinia)
+  const hydrated = uiModule.useUIStore(pinia)
+  assert.equal(hydrated.playerLyricPosition, expected)
+  hydrated.playerLyricPosition = 55
+  hydrated.$persist()
+  assert.equal(JSON.parse(savedUiPreferences).playerLyricPosition, 55)
+  hydrated.resetPreferences()
+  assert.equal(hydrated.playerLyricPosition, 25)
+  Pinia.disposePinia(pinia)
 }
 for (const layout of [undefined, 'classic', 'bottom', 'unknown', null]) {
   savedUiPreferences = JSON.stringify({ playerLayout: layout })

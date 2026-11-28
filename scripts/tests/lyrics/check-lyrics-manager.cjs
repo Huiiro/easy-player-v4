@@ -339,6 +339,7 @@ async function runFixture() {
     reduceMotion: true,
     autoAdjustLyricsDisplay: false,
     lyricsFontSize: 2.4,
+    playerLyricPosition: 25,
     lyricsStyle: 'word',
     getPlayerLyricsFontStyle: {}
   })

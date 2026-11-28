@@ -105,11 +105,18 @@ vm.runInNewContext(
 )
 const migration = {}
 const glassProfile = {}
+const lyricsDisplay = {}
 vm.runInNewContext(
   ts.transpileModule(readFileSync('src/renderer/src/services/liquidGlassProfile.ts', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS }
   }).outputText,
   { exports: glassProfile }
+)
+vm.runInNewContext(
+  ts.transpileModule(readFileSync('src/renderer/src/utils/lyricsDisplay.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS }
+  }).outputText,
+  { exports: lyricsDisplay }
 )
 vm.runInNewContext(
   ts.transpileModule(readFileSync('src/renderer/src/stores/ui/uiPreferences.ts', 'utf8'), {
@@ -121,6 +128,7 @@ vm.runInNewContext(
       ({
         '@/constants': constants,
         '@/services/liquidGlassProfile': glassProfile,
+        '@/utils/lyricsDisplay': lyricsDisplay,
         '@/components/background/systemBackgroundRegistry': { isSystemBackground: () => false }
       })[name]
   }

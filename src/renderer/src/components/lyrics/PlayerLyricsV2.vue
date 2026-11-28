@@ -332,7 +332,8 @@ const snapToCurrent = (): void => {
   const viewport = viewportRef.value
   const el = lineRefs.value[currentIndex.value]
   if (!viewport || viewport.clientHeight === 0) return
-  const anchor = viewport.clientHeight * (hasUntimedLyrics.value ? 0.5 : 0.25)
+  const anchor =
+    viewport.clientHeight * (hasUntimedLyrics.value ? 0.5 : ui.playerLyricPosition / 100)
   viewport.style.setProperty('--viewport-padding-top', `${anchor}px`)
   viewport.style.setProperty('--viewport-padding-bottom', `${viewport.clientHeight - anchor}px`)
   if (!el || isUserScrolling.value || hasUntimedLyrics.value) return
@@ -735,6 +736,7 @@ watch(
   () => props.layoutToken,
   () => scheduleSnapToCurrent()
 )
+watch(() => ui.playerLyricPosition, requestSnapToCurrent)
 
 watch(
   [

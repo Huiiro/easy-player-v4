@@ -378,6 +378,33 @@ app.whenReady().then(async () => {
     window.panelPlayer.volume=initialVolume;await Vue.nextTick();
    };
    await checkControlIcons();
+   if(${background === 'album'}){
+    const initialLayout=ui.playerLayout, initialReducedMotion=ui.reduceMotion;
+    const initialPosition=window.panelPlayer.positionMs, wasPlaying=window.panelPlayer.isPlaying;
+    ui.reduceMotion=true;window.panelPlayer.isPlaying=false;window.panelPlayer.positionMs=5000;
+    appearanceButton.click();await Vue.nextTick();await window.panelWait(80);
+    const drawer=document.querySelector('.player-appearance-drawer');
+    const tab=label=>[...drawer.querySelectorAll('.appearance-tabs button')].find(button=>button.textContent.trim()===label);
+    tab(zh.settings.groups.lyricVisuals).click();await Vue.nextTick();
+    const slider=drawer.querySelector('input[aria-label="'+zh.playerPanel.lyricHighlightPosition+'"]');
+    if(slider?.value!=='25'||slider.min!=='15'||slider.max!=='75')throw Error('The highlighted lyric slider keeps the original position and exposes its range');
+    for(const layout of ['classic','bottom']){
+      ui.playerLayout=layout;await Vue.nextTick();await window.panelWait(150);
+      for(const value of [15,75,50,25]){
+        slider.value=String(value);slider.dispatchEvent(new Event('input',{bubbles:true}));
+        await Vue.nextTick();await new Promise(requestAnimationFrame);
+        const viewport=document.querySelector('.lyric-viewport').getBoundingClientRect();
+        const line=document.querySelectorAll('.lyric-line')[2].getBoundingClientRect();
+        const position=(line.top+line.height/2-viewport.top)/viewport.height*100;
+        if(ui.playerLyricPosition!==value||slider.getAttribute('aria-valuetext')!==value+'%'||Math.abs(position-value)>0.6)
+          throw Error('The highlighted lyric follows the slider in '+layout+': '+position+'% vs '+value+'%');
+      }
+    }
+    tab(zh.settings.groups.artwork).click();drawer.querySelector('.ep-drawer-close').click();
+    ui.playerLayout=initialLayout;ui.reduceMotion=initialReducedMotion;
+    window.panelPlayer.positionMs=initialPosition;window.panelPlayer.isPlaying=wasPlaying;
+    await Vue.nextTick();await window.panelWait(350);
+   }
    if(${bottomControls}){
     const cover=document.querySelector('.cover-frame img'),lyrics=document.querySelector('.lyric-viewport'),play=document.querySelector('.playback-button');
     ui.playerLayout='bottom';await Vue.nextTick();await window.panelWait(600);
