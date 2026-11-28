@@ -275,7 +275,7 @@ async function runChecks() {
     item.textContent.trim()
   )
   check(
-    new Set(displayLabels).size === 14 &&
+    new Set(displayLabels).size === 15 &&
       displayLabels.every((label) => !/^(显示|隐藏|使用)/.test(label)),
     'More menu gives each display option one fixed label'
   )
@@ -363,6 +363,18 @@ async function runChecks() {
     audioDetails?.textContent.trim() === 'FLAC · 44.1 kHz · 950 kbps' &&
       firstTag?.getBoundingClientRect().left >= audioDetails.getBoundingClientRect().right,
     'format, sample rate and bitrate appear together before the tags'
+  )
+  await menuAction('更多', '标签', true)
+  check(
+    !rowForTrack(1)?.querySelector('.song-tag-list') &&
+      detailsForTrack(1)?.textContent.trim() === 'FLAC · 44.1 kHz · 950 kbps' &&
+      queries === queryCountBeforeAudioDetails,
+    'checking tag visibility only affects labels and leaves the loaded song data intact'
+  )
+  await menuAction('更多', '标签', false)
+  check(
+    !!rowForTrack(1)?.querySelector('.song-tag-list'),
+    'enabling tags restores them in the list'
   )
   check(
     detailsForTrack(2)?.textContent.trim() === 'DSF · 2.8224 MHz' && !detailsForTrack(3),

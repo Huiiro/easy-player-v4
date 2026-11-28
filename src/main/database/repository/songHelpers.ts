@@ -57,3 +57,16 @@ export function relevanceOrder(search: string, query: SongQuery = {}): string {
   if (!search || (query.sortBy && query.sortBy !== 'relevance')) return ''
   return `searchScore ${query.sortBy === 'relevance' && query.sortOrder === 'asc' ? 'ASC' : 'DESC'}, `
 }
+
+export function anySongTagClause(
+  songId: 'id' | 's.id',
+  tags: number[],
+  params: Record<string, string | number>
+): string {
+  const keys = tags.map((tag, index) => {
+    const key = `tag${index}`
+    params[key] = tag
+    return `@${key}`
+  })
+  return `${songId} IN (SELECT song_id FROM song_tag WHERE tag_id IN (${keys.join(',')}))`
+}

@@ -1,3 +1,9 @@
+export interface SongTag {
+  id: number
+  name: string
+  color: string | null
+}
+
 export interface LibrarySong {
   /** Present only when queried as a playlist member. */
   playlistAddedAt?: string
@@ -40,7 +46,7 @@ export interface LibrarySong {
   instrumental?: boolean
   preference?: -1 | 0 | 1
   playTime?: string
-  tags?: Array<{ id: number; name: string; color: string | null }>
+  tags?: SongTag[]
 }
 
 export interface PagedLibrarySongs {

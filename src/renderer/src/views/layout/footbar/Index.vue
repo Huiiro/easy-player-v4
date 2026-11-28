@@ -20,13 +20,15 @@ import { getVolumeLevel } from '@/utils/volume'
 import SvgIcon from '@/components/svg/SvgIcon.vue'
 import SongDetailsDialog from '@/components/songlist/SongDetailsDialog.vue'
 import SongTagDialog from '@/components/tag/SongTagDialog.vue'
+import NowPlayingTags from '@/components/tag/NowPlayingTags.vue'
 import AddSongsToPlaylistDialog from '@/components/songlist/AddSongsToPlaylistDialog.vue'
 import eventBus from '@/utils/eventBus'
 import { useMessage } from '@/components/ui/useMessage'
-import type { LibrarySong } from '@/types/library'
+import type { LibrarySong, SongTag } from '@/types/library'
 import { formatArtists, splitArtists } from '@/utils/artists'
 import type { LyricFormat, LyricSource } from '@/services/lyrics'
 
+const props = defineProps<{ songTags?: readonly SongTag[] }>()
 const emit = defineEmits<{
   'layout-change': [state: { collapsed: boolean; hidden: boolean }]
 }>()
@@ -230,6 +232,9 @@ function openDesktopLyrics(): void {
   ui.useDesktopLyrics = !ui.useDesktopLyrics
 }
 const currentSong = computed(() => player.currentQueueSong)
+const currentSongTags = computed(() =>
+  ui.showPlayerSongTags === false ? [] : (props.songTags ?? currentSong.value?.tags ?? [])
+)
 const currentArtists = computed(() => splitArtists(currentSong.value?.artist, ui.artistSeparator))
 function openPlaylistPicker(): void {
   if (!currentSong.value) return
@@ -406,9 +411,18 @@ onBeforeUnmount(() => {
                   ) || t('footer.defaultArtist')
                 }}
               </p>
-              <p class="truncate text-[10px] text-text-l">
-                {{ card.slot === 'current' ? audioSummary || '-' : '-' }}
-              </p>
+              <div class="footer-track-metadata">
+                <span class="truncate text-[10px]">
+                  {{ card.slot === 'current' ? audioSummary || '-' : '-' }}
+                </span>
+                <NowPlayingTags
+                  v-if="card.slot === 'current' && card.song?.id === currentSong?.id"
+                  :tags="currentSongTags"
+                  class="text-text"
+                  compact
+                  @edit="openTags"
+                />
+              </div>
             </div>
           </article>
         </div>
@@ -431,9 +445,10 @@ onBeforeUnmount(() => {
         <div class="min-w-0">
           <p class="truncate text-sm font-semibold text-text">{{ trackTitle }}</p>
           <p class="truncate text-xs text-text-l">{{ trackArtist }}</p>
-          <p v-if="audioSummary" class="truncate text-[10px] text-text-l">
-            {{ audioSummary }}
-          </p>
+          <div v-if="audioSummary || currentSongTags.length" class="footer-track-metadata">
+            <span v-if="audioSummary" class="truncate text-[10px]">{{ audioSummary }}</span>
+            <NowPlayingTags :tags="currentSongTags" class="text-text" compact @edit="openTags" />
+          </div>
         </div>
       </div>
 
@@ -790,6 +805,16 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.footer-track-metadata {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.375rem;
+}
+.footer-track-metadata > span:not(:only-child) {
+  max-width: 46%;
+  flex-shrink: 0;
+}
 .footer-peek {
   display: flex;
   width: 4rem;

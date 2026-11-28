@@ -95,6 +95,7 @@ export const UI_PREFERENCE_KEYS = [
   'compactSongList',
   'smallSongList',
   'hideSongListDividers',
+  'showSongListTags',
   'songListColumns',
   'useCustomBg',
   'reduceMotion',
@@ -153,6 +154,7 @@ export const UI_PREFERENCE_KEYS = [
   'playerCheerLights',
   'playerLayout',
   'showPlayerAudioDetails',
+  'showPlayerSongTags',
   'playerCoverStyle',
   'playerCoverEffect',
   'playerDisplayMode',
@@ -348,6 +350,7 @@ export const useUIStore = defineStore(
     const compactSongList = ref(false)
     const smallSongList = ref(false)
     const hideSongListDividers = ref(false)
+    const showSongListTags = ref(true)
     const songListColumns = ref<SongListColumns>({
       genre: false,
       year: false,
@@ -549,6 +552,7 @@ export const useUIStore = defineStore(
     const playerCheerLights = ref({ ...DEFAULT_PLAYER_CHEER_LIGHTS })
     const playerLayout = ref<'classic' | 'bottom'>('classic')
     const showPlayerAudioDetails = ref(true)
+    const showPlayerSongTags = ref(true)
     const playerCoverStyle = ref<PlayerCoverStyle>(DEFAULT_PLAYER_COVER_STYLE)
     const playerCoverEffect = ref<PlayerCoverEffect>(DEFAULT_PLAYER_COVER_EFFECT)
     const playerDisplayMode = ref(PlayerDisplayMode.Normal)
@@ -1134,6 +1138,7 @@ export const useUIStore = defineStore(
       compactSongList,
       smallSongList,
       hideSongListDividers,
+      showSongListTags,
       songListColumns,
       useCustomBg,
       reduceMotion,
@@ -1207,6 +1212,7 @@ export const useUIStore = defineStore(
       setPlayerCheerLights,
       playerLayout,
       showPlayerAudioDetails,
+      showPlayerSongTags,
       playerCoverStyle,
       setPlayerCoverStyle,
       playerCoverEffect,

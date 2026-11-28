@@ -2,7 +2,14 @@ import { basename, dirname } from 'node:path'
 import { getDatabase } from '../index'
 import { buildSongSearchFilter } from '../../search/searchQuery'
 import type { LibraryFolder, Song } from '../types'
-import { songColumns, relevanceOrder, attachTags, mapSong, type SongRow } from './songHelpers'
+import {
+  anySongTagClause,
+  songColumns,
+  relevanceOrder,
+  attachTags,
+  mapSong,
+  type SongRow
+} from './songHelpers'
 import { deleteSongs } from './songs'
 
 export function listLocalFolders(): LibraryFolder[] {
@@ -77,9 +84,12 @@ export function rebuildLocalFolders(): number {
   return songs.length
 }
 
-export function getLocalFolderSongs(folderId: number, search = ''): Song[] {
-  const filter = buildSongSearchFilter(getDatabase(), search)
-  const rows = getDatabase()
+export function getLocalFolderSongs(folderId: number, search = '', tags?: number[]): Song[] {
+  const db = getDatabase()
+  const filter = buildSongSearchFilter(db, search)
+  const params = { folderId, ...filter.params }
+  const tagClause = tags?.length ? anySongTagClause('id', tags, params) : ''
+  const rows = db
     .prepare(
       `WITH RECURSIVE descendants(id) AS (
         SELECT id FROM folder WHERE id = @folderId
@@ -89,9 +99,10 @@ export function getLocalFolderSongs(folderId: number, search = ''): Song[] {
       SELECT ${songColumns}, ${filter.score} AS searchScore FROM song
       WHERE source_id IS NULL AND folder_id IN (SELECT id FROM descendants)
       ${filter.sql ? `AND ${filter.sql}` : ''}
+      ${tagClause ? `AND ${tagClause}` : ''}
       ORDER BY ${relevanceOrder(filter.sql)}id DESC`
     )
-    .all({ folderId, ...filter.params })
+    .all(params)
   return attachTags(rows.map((row) => mapSong(row as SongRow)))
 }
 

@@ -15,7 +15,14 @@ import type {
   SongQuery
 } from '../types'
 import { getAppSetting, setAppSetting } from './settings'
-import { attachTags, songColumnsFor, relevanceOrder, mapSong, type SongRow } from './songHelpers'
+import {
+  anySongTagClause,
+  attachTags,
+  songColumnsFor,
+  relevanceOrder,
+  mapSong,
+  type SongRow
+} from './songHelpers'
 
 const likedPlaylistCoverSetting = 'playlist.liked.customCover'
 const playlistSongOrder = (order: 'ASC' | 'DESC'): string =>
@@ -258,17 +265,7 @@ export function queryPlaylistSongs(playlistId: number, query: SongQuery = {}): P
     where.push(query.sourceId ? 's.source_id = @sourceId' : 's.source_id IS NOT NULL')
     if (query.sourceId) params.sourceId = query.sourceId
   }
-  if (query.tags?.length) {
-    const keys = query.tags.map((id, index) => {
-      const key = `tag${index}`
-      params[key] = id
-      return `@${key}`
-    })
-    params.tagCount = query.tags.length
-    where.push(
-      `s.id IN (SELECT song_id FROM song_tag WHERE tag_id IN (${keys.join(',')}) GROUP BY song_id HAVING COUNT(DISTINCT tag_id) = @tagCount)`
-    )
-  }
+  if (query.tags?.length) where.push(anySongTagClause('s.id', query.tags, params))
   const allowed = new Set(['id', 'title', 'artist', 'album', 'duration', 'created_at'])
   const sort = allowed.has(query.sortBy ?? '') ? query.sortBy! : undefined
   const order = query.sortOrder ? (query.sortOrder === 'desc' ? 'DESC' : 'ASC') : 'DESC'

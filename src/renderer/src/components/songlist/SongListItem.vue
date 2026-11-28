@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import type { LibrarySong } from '@/types/library'
 import SvgIcon from '@/components/svg/SvgIcon.vue'
+import SongTagList from '@/components/tag/SongTagList.vue'
 import { useFriendlyTime } from '@/hooks/useTimeFormatter'
 import { getHighlightParts } from '@/utils/highlight'
 import { artistDisplayTokens } from '@/utils/artists'
@@ -49,6 +50,7 @@ const emit = defineEmits<{
 const { t, n } = useI18n()
 const router = useRouter()
 const ui = useUIStore()
+const visibleTags = computed(() => (ui.showSongListTags === false ? undefined : props.song.tags))
 const activateSong = useSongActivation()
 const { format: formatPlayTime } = useFriendlyTime()
 const coverFailed = ref(false)
@@ -247,7 +249,7 @@ function openAlbum(event: MouseEvent): void {
             </span>
           </span>
           <span
-            v-if="song.playTime || audioDetails || song.tags?.length"
+            v-if="song.playTime || audioDetails || visibleTags?.length"
             class="mt-0.5 min-w-0"
             :class="small ? 'flex items-center gap-2' : 'block'"
           >
@@ -260,7 +262,7 @@ function openAlbum(event: MouseEvent): void {
               {{ t('history.lastPlayed', { time: formatPlayTime(song.playTime) }) }}
             </span>
             <span
-              v-if="audioDetails || song.tags?.length"
+              v-if="audioDetails || visibleTags?.length"
               class="flex min-w-0 items-center gap-1.5 overflow-hidden"
               :class="{ 'mt-0.5': !small && song.playTime }"
             >
@@ -272,17 +274,7 @@ function openAlbum(event: MouseEvent): void {
               >
                 {{ audioDetails }}
               </span>
-              <span v-if="song.tags?.length" class="flex min-w-0 gap-1 overflow-hidden">
-                <span
-                  v-for="tag in song.tags"
-                  :key="tag.id"
-                  class="max-w-24 shrink-0 truncate rounded-full px-1.5 py-px text-[10px] text-white"
-                  :class="small ? 'leading-3' : 'leading-4'"
-                  :style="{ backgroundColor: tag.color || '#7c3aed' }"
-                  :title="tag.name"
-                  >{{ tag.name }}</span
-                >
-              </span>
+              <SongTagList v-if="visibleTags?.length" :tags="visibleTags" compact :limit="4" />
             </span>
           </span>
         </span>

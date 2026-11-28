@@ -33,6 +33,7 @@ const props = defineProps<{
   compact: boolean
   small?: boolean
   hideDividers?: boolean
+  showTags: boolean
   columns?: SongListColumns
   scrollLeft?: number
   contentWidth?: number
@@ -55,6 +56,7 @@ const emit = defineEmits<{
   toggleCompact: []
   toggleSize: []
   toggleDividers: []
+  toggleTags: []
   toggleColumn: [column: SongListDisplayField]
   batchPlay: []
   batchAddToPlaylist: []
@@ -186,7 +188,8 @@ const moreMenuItems = computed(() => [
       displayMenuItem('songList.smallLayout', !!props.small, () => emit('toggleSize')),
       displayMenuItem('songList.cover', !props.compact, () => emit('toggleCompact')),
       displayMenuItem('songList.fileName', props.showFileName, () => emit('toggleFileName')),
-      displayMenuItem('songList.rowDividers', !props.hideDividers, () => emit('toggleDividers'))
+      displayMenuItem('songList.rowDividers', !props.hideDividers, () => emit('toggleDividers')),
+      displayMenuItem('songDetails.tags', props.showTags, () => emit('toggleTags'))
     ]
   },
   { type: 'divider' as const },
@@ -367,26 +370,34 @@ const batchMenuItems = computed(() => [
         <!-- tag -->
         <button
           v-if="showTagManager"
-          class="header-button header-control header-icon-control"
+          class="header-button header-control px-2"
+          :class="{ 'text-primary': activeTagFilterCount }"
           :aria-label="t('tags.manageAndFilter')"
           :title="t('tags.manageAndFilter')"
+          :aria-description="
+            activeTagFilterCount
+              ? t('tags.activeFilterCount', { count: activeTagFilterCount })
+              : undefined
+          "
           @click="emit('openTagManager')"
         >
-          <SvgIcon name="common-tag" class-name="size-4" />
-          <span class="sr-only">{{ t('tags.manageAndFilter') }}</span>
+          <SvgIcon name="common-tag" class-name="size-4 shrink-0" />
+          <span>{{ t('songDetails.tags') }}</span>
+          <span
+            v-if="activeTagFilterCount"
+            class="rounded-sm bg-primary/10 px-1 text-xs tabular-nums"
+          >
+            {{ activeTagFilterCount }}
+          </span>
         </button>
-        <span
-          v-if="activeTagFilterCount"
-          class="rounded-full border border-primary px-2 py-0.5 text-xs text-primary"
-        >
-          {{ t('tags.activeFilterCount', { count: activeTagFilterCount }) }}
-        </span>
         <button
           v-if="activeTagFilterCount"
-          class="header-button header-control px-2 text-text-l"
+          class="header-button header-control header-icon-control text-text-l"
+          :aria-label="t('tags.clearFilter')"
+          :title="t('tags.clearFilter')"
           @click="emit('clearTagFilters')"
         >
-          {{ t('tags.clearFilter') }}
+          <SvgIcon name="common-close" class-name="size-3.5" />
         </button>
         <!-- refresh -->
         <button
@@ -454,7 +465,7 @@ const batchMenuItems = computed(() => [
         :disabled="selectedCount === 0"
         @click="emit('batchEditTags')"
       >
-        <template #left><SvgIcon name="common-edit" class-name="size-4" /></template>
+        <template #left><SvgIcon name="common-tag-edit" class-name="size-4" /></template>
         {{ t('songList.editTags') }}
       </BaseButton>
       <BaseMenu :items="batchMenuItems" size="sm" width="w-60" :max-height="400">

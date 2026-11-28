@@ -53,7 +53,7 @@ export async function querySongList(options: {
       case 'folder':
         return {
           name: 'getLocalFolderSongs',
-          params: { folderId: source.id, search: appliedSearch }
+          params: { folderId: source.id, search: appliedSearch, tags: [...tags] }
         }
       case 'album':
         return {

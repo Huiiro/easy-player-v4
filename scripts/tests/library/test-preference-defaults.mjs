@@ -339,6 +339,23 @@ for (const visible of [undefined, true, false, 'false', null]) {
   assert.equal(hydrated.showPlayerAudioDetails, true)
   Pinia.disposePinia(pinia)
 }
+{
+  savedUiPreferences = JSON.stringify({ showPlayerSongTags: false })
+  const pinia = Pinia.createPinia().use(persisted)
+  Vue.createSSRApp({ render: () => null }).use(pinia)
+  const hydrated = uiModule.useUIStore(pinia)
+  assert.equal(hydrated.showPlayerSongTags, false)
+  assert.equal(hydrated.showSongListTags, true)
+  hydrated.showSongListTags = false
+  hydrated.showPlayerSongTags = true
+  hydrated.$persist()
+  assert.equal(JSON.parse(savedUiPreferences).showSongListTags, false)
+  assert.equal(JSON.parse(savedUiPreferences).showPlayerSongTags, true)
+  hydrated.resetPreferences()
+  assert.equal(hydrated.showSongListTags, true)
+  assert.equal(hydrated.showPlayerSongTags, true)
+  Pinia.disposePinia(pinia)
+}
 for (const linked of [undefined, true, false]) {
   savedUiPreferences = JSON.stringify({ linkEasyLyrics: linked })
   const pinia = Pinia.createPinia().use(persisted)

@@ -1175,7 +1175,7 @@ app.whenReady().then(async () => {
    await chooseLyricOption('更多','查看专辑',()=>router.currentRoute.value.path==='/album/detail'&&router.currentRoute.value.query.name==='Album'&&router.currentRoute.value.query.artist==='Artist A;Artist B'&&router.currentRoute.value.query.cover==='0'&&!ui.showPlayer);
    ui.showPlayer=true;
    ui.lyricsAlignment='center';ui.lyricsStyle='none';
-   const actionSong={...window.panelPlayer.currentQueueSong,id:21,title:'Action song',artist:'Artist',album:'Album'};
+   const actionSong={...window.panelPlayer.currentQueueSong,id:21,title:'Action song',artist:'Artist',album:'Album',tags:[{id:1,name:'Fixture tag',color:'#8844bb'}]};
    window.panelPlayer.currentQueueSong=actionSong;await Vue.nextTick();
    const dialogTitle=()=>document.querySelector('.ep-dialog-title')?.textContent.trim();
    async function closeActionDialog(){document.querySelector('.ep-dialog button[aria-label="关闭"]').click();await window.panelWait(300);if(document.querySelector('.ep-dialog'))throw Error('Song action dialog did not close');}
@@ -1189,8 +1189,24 @@ app.whenReady().then(async () => {
    await chooseLyricOption('更多','编辑歌词',()=>dialogTitle()?.startsWith('编辑歌词')&&songRequests.some(request=>request.action==='getSong'&&request.params.id===21));
    await closeActionDialog();
    await chooseLyricOption('更多','编辑标签',()=>dialogTitle()==='编辑歌曲标签');
-   window.panelPlayer.currentQueueSong={...actionSong,id:22,title:'Next song'};await Vue.nextTick();
-   [...document.querySelectorAll('.ep-dialog button')].find(button=>button.textContent.trim()==='Fixture tag').click();await Vue.nextTick();
+   await closeActionDialog();
+   appearanceButton.click();await window.panelWait(320);
+   const tagsSwitch=document.querySelector('.player-appearance-drawer button[aria-label="'+zh.playerPanel.showSongTags+'"]');
+   if(tagsSwitch?.getAttribute('aria-checked')!=='true')throw Error('Player appearance shows the enabled song tag switch');
+   tagsSwitch.click();await Vue.nextTick();
+   if(ui.showPlayerSongTags||document.querySelector('.panel-artwork .now-playing-tags'))throw Error('Disabling player tags immediately hides them');
+   tagsSwitch.click();await Vue.nextTick();
+   if(!ui.showPlayerSongTags||!document.querySelector('.panel-artwork .now-playing-tags'))throw Error('Enabling player tags restores them');
+   document.querySelector('.player-appearance-drawer .ep-drawer-close').click();await window.panelWait(320);
+   const playerTagButton=document.querySelector('.panel-artwork .now-playing-tags');
+   if(!playerTagButton?.textContent.includes('Fixture tag'))throw Error('The player shows the current song tag under its title and artist');
+   playerTagButton.click();await window.panelWait(180);
+   if(dialogTitle()!=='编辑歌曲标签')throw Error('Clicking the player tag opens the song tag editor');
+   window.panelPlayer.currentQueueSong={...actionSong,id:22,title:'Next song',tags:[]};await Vue.nextTick();
+   if(document.querySelector('.panel-artwork .now-playing-tags'))throw Error('The player hides tags when switching to an untagged song');
+   const editTag=[...document.querySelectorAll('.ep-dialog button')].find(button=>button.textContent.trim()==='Fixture tag');
+   editTag.click();await window.panelWait(40);
+   if(editTag.getAttribute('aria-pressed')!=='true')throw Error('Editing a song tag updates its checked state');
    if(!songRequests.some(request=>request.action==='toggleSongTag'&&request.params.songId===21))throw Error('Tag editor must retain the action target after playback switches');
    await closeActionDialog();
    window.panelPlayer.currentQueueSong=actionSong;await Vue.nextTick();

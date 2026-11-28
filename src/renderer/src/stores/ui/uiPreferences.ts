@@ -35,6 +35,8 @@ export function deserializeUIPreferences(value: string): Record<string, unknown>
     playerCheerLights: resolvePlayerCheerLights(preferences.playerCheerLights),
     playerLayout: preferences.playerLayout === 'bottom' ? 'bottom' : 'classic',
     playerLyricPosition: resolvePlayerLyricPosition(preferences.playerLyricPosition),
+    showSongListTags: preferences.showSongListTags !== false,
+    showPlayerSongTags: preferences.showPlayerSongTags !== false,
     showPlayerAudioDetails:
       typeof preferences.showPlayerAudioDetails === 'boolean'
         ? preferences.showPlayerAudioDetails

@@ -6,7 +6,14 @@ import { refreshNewestSongs } from '../newestSongs'
 import { buildSongSearchFilter } from '../../search/searchQuery'
 import { getCoverPath } from '../../utils/pathUtils'
 import type { PagedResult, Song, SongQuery } from '../types'
-import { attachTags, songColumns, relevanceOrder, mapSong, type SongRow } from './songHelpers'
+import {
+  anySongTagClause,
+  attachTags,
+  songColumns,
+  relevanceOrder,
+  mapSong,
+  type SongRow
+} from './songHelpers'
 import { refreshPlaylistCover } from './playlists'
 import { normalizeLyricOffset } from '../../../shared/songLyrics'
 import { excludeAutoImportFiles } from './autoImport'
@@ -27,17 +34,7 @@ export function querySongs(query: SongQuery = {}): PagedResult<Song> {
     where.push(query.sourceId ? 'source_id = @sourceId' : 'source_id IS NOT NULL')
     if (query.sourceId) params.sourceId = query.sourceId
   }
-  if (query.tags?.length) {
-    const keys = query.tags.map((id, index) => {
-      const key = `tag${index}`
-      params[key] = id
-      return `@${key}`
-    })
-    params.tagCount = query.tags.length
-    where.push(
-      `id IN (SELECT song_id FROM song_tag WHERE tag_id IN (${keys.join(',')}) GROUP BY song_id HAVING COUNT(DISTINCT tag_id) = @tagCount)`
-    )
-  }
+  if (query.tags?.length) where.push(anySongTagClause('id', query.tags, params))
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : ''
   const allowed = new Set(['id', 'title', 'artist', 'album', 'duration', 'created_at'])
   const sort = allowed.has(query.sortBy ?? '') ? query.sortBy! : 'id'

@@ -259,6 +259,13 @@ const playerCoverStyle = computed<PlayerCoverStyle>({
           class="justify-self-end"
         />
       </SettingRow>
+      <SettingRow :label="t('playerPanel.showSongTags')">
+        <BaseSwitch
+          v-model="ui.showPlayerSongTags"
+          :aria-label="t('playerPanel.showSongTags')"
+          class="justify-self-end"
+        />
+      </SettingRow>
     </div>
     <div v-else class="appearance-settings">
       <SettingRow :label="t('playerPanel.lyricSource')">

@@ -45,13 +45,16 @@ import { useSongDialogs } from '@/components/songlist/useSongDialogs'
 import SongDetailsDialog from '@/components/songlist/SongDetailsDialog.vue'
 import LyricsEditorDialog from '@/components/lyrics/LyricsEditorDialog.vue'
 import SongTagDialog from '@/components/tag/SongTagDialog.vue'
-import type { LibrarySong } from '@/types/library'
+import NowPlayingTags from '@/components/tag/NowPlayingTags.vue'
+import type { LibrarySong, SongTag } from '@/types/library'
 
+const props = defineProps<{ songTags?: readonly SongTag[] }>()
 const ui = useUIStore()
 const StageBackground = defineAsyncComponent(() =>
   import('@/components/background/player/StageBackground.vue').then((module) => module.default)
 )
 const player = usePlayerStore()
+const currentSongTags = computed(() => props.songTags ?? player.currentQueueSong?.tags ?? [])
 const speedPreview = ref<number | null>(null)
 const displayedSpeed = computed(() => speedPreview.value ?? player.playbackSpeedConfig.speed)
 let speedWheelTimer: number | undefined
@@ -215,7 +218,7 @@ const moreOptions = computed(() => [
       }
     },
     { label: t('lyricEditor.title'), icon: 'common-edit-lrc', action: openLyricsEditor },
-    { label: t('songList.editTags'), icon: 'common-tag', action: openSongTags },
+    { label: t('songList.editTags'), icon: 'common-tag-edit', action: openSongTags },
     { label: t('songList.copyName'), icon: 'common-text-case', action: copySongName }
   ].map(({ label, icon, action }) => ({
     label,
@@ -893,7 +896,7 @@ function changeLyricsOffset(event: WheelEvent): void {
               @error="handleCoverError"
             />
             <!-- title && artist -->
-            <div class="min-w-0 text-center cursor-pointer">
+            <div class="min-w-0 max-w-full text-center cursor-pointer">
               <h2
                 class="panel-primary-text max-w-[min(440px,72vw)] truncate text-2xl font-bold"
                 :title="trackTitle"
@@ -901,6 +904,12 @@ function changeLyricsOffset(event: WheelEvent): void {
                 {{ trackTitle }}
               </h2>
               <p class="panel-secondary-text mt-1 truncate">{{ trackArtist }}</p>
+              <NowPlayingTags
+                v-if="ui.showPlayerSongTags !== false"
+                :tags="currentSongTags"
+                class="panel-primary-text mt-2"
+                @edit="actOnCurrentSong(openSongTags)"
+              />
             </div>
             <!-- metadata -->
             <dl

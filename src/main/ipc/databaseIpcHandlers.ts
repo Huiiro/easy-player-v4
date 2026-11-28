@@ -268,8 +268,15 @@ const handlers = {
   listSources: () => library.listSources(),
   listLocalFolders: () => library.listLocalFolders(),
   rebuildLocalFolders: () => library.rebuildLocalFolders(),
-  getLocalFolderSongs: ({ folderId, search }: { folderId: number; search?: string }) =>
-    library.getLocalFolderSongs(folderId, search),
+  getLocalFolderSongs: ({
+    folderId,
+    search,
+    tags
+  }: {
+    folderId: number
+    search?: string
+    tags?: number[]
+  }) => library.getLocalFolderSongs(folderId, search, tags),
   deleteLocalFolderSongs: ({ folderId }: { folderId: number }) => {
     const folder = library.listLocalFolders().find((folder) => folder.id === folderId)
     const result = library.deleteLocalFolderSongs(folderId)

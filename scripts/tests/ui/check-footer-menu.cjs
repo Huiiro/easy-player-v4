@@ -16,6 +16,8 @@ async function runChecks() {
     createRouter,
     createMemoryHistory,
     zh,
+    eventBus,
+    useCurrentSongTags,
     mountLiquidGlassStudio,
     STUDIO_BLUR_RADIUS,
     studioBlurSigma
@@ -84,13 +86,38 @@ async function runChecks() {
       this.isPlaying = false
     }
   })
+  let tagRows = [
+    { id: 1, name: 'Night listening', color: '#aa88ff', isIncluded: true },
+    { id: 2, name: 'Favorites', color: '#ee8877', isIncluded: true },
+    { id: 3, name: 'Rock', color: '#55ddbb', isIncluded: true }
+  ]
+  let finishOldTagRequest
+  let holdTagRequest = false
+  window.api = {
+    database: {
+      command: async (action, { songId }) => {
+        check(action === 'listTags', 'footer loads tag membership using the shared query')
+        if (holdTagRequest && songId === song.id)
+          return new Promise((resolve) => (finishOldTagRequest = resolve))
+        return {
+          success: true,
+          data: songId === song.id ? tagRows : []
+        }
+      }
+    }
+  }
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/', component: { render: () => null } }]
   })
   await router.push('/')
   await router.isReady()
-  const mounted = createApp({ render: () => h(Footer) })
+  const mounted = createApp({
+    setup() {
+      const tags = useCurrentSongTags(() => window.footerPlayer.currentQueueSong)
+      return () => h(Footer, { songTags: tags.value })
+    }
+  })
   mounted.config.errorHandler = (error) => errors.push(String(error))
   mounted
     .use(router)
@@ -98,6 +125,27 @@ async function runChecks() {
     .mount('#app')
   await wait()
   const footer = document.querySelector('.ep-footer')
+  const tagButton = () => footer.querySelector('.now-playing-tags')
+  check(
+    tagButton()?.textContent.includes('Night listening') &&
+      tagButton()?.querySelector('.song-tag-overflow')?.textContent.trim() === '+1',
+    'expanded footer shows song tags and counts hidden tags'
+  )
+  holdTagRequest = true
+  eventBus.emit('tagsChanged')
+  await nextTick()
+  window.footerPlayer.currentQueueSong = { ...song, id: 2 }
+  await wait()
+  finishOldTagRequest({ success: true, data: tagRows })
+  await wait()
+  check(!tagButton(), 'a late response from the old song cannot restore its tags')
+  holdTagRequest = false
+  window.footerPlayer.currentQueueSong = song
+  await wait()
+  tagRows = [{ ...tagRows[0], name: 'Late night' }]
+  eventBus.emit('tagsChanged')
+  await wait()
+  check(tagButton()?.textContent.includes('Late night'), 'footer refreshes after a tag edit')
   const playback = () => footer.querySelector('.playback-button')
   const sample = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
   const channels = (color) => {
@@ -178,6 +226,22 @@ async function runChecks() {
     document.querySelector('.ep-footer').getBoundingClientRect().height === expandedHeight,
     'collapsed and expanded Footer keep the same height'
   )
+  check(tagButton()?.textContent.includes('Late night'), 'collapsed footer shows the current tags')
+  window.footerUi.showPlayerSongTags = false
+  await wait()
+  check(!tagButton(), 'the player appearance switch also hides tags in the footer')
+  window.footerUi.showPlayerSongTags = true
+  await wait()
+  check(!!tagButton(), 're-enabling player tags restores the footer chip')
+  tagButton().click()
+  await wait()
+  check(
+    !!document.querySelector('[data-fixture-dialog="BaseDialog"] .tag-chip--interactive') &&
+      !window.footerUi.showPlayer,
+    'clicking a footer tag opens its song editor without opening the player'
+  )
+  document.querySelector('[data-fixture-dialog="BaseDialog"] > button').click()
+  await wait()
   more().click()
   await wait()
   check(
@@ -460,7 +524,7 @@ app.whenReady().then(async () => {
     const bundle = await esbuild.build({
       stdin: {
         resolveDir: process.cwd(),
-        contents: `export * as Vue from 'vue';export {createI18n} from 'vue-i18n';export {createRouter,createMemoryHistory} from 'vue-router';export {default as Footer} from './src/renderer/src/views/layout/footbar/Index.vue';export {default as zh} from './src/renderer/src/i18n/locales/zh';export {mountLiquidGlassStudio} from './src/renderer/src/services/liquidGlassStudio';export {STUDIO_BLUR_RADIUS,studioBlurSigma} from './src/renderer/src/services/liquidGlassProfile';`
+        contents: `export * as Vue from 'vue';export {createI18n} from 'vue-i18n';export {createRouter,createMemoryHistory} from 'vue-router';export {default as Footer} from './src/renderer/src/views/layout/footbar/Index.vue';export {default as zh} from './src/renderer/src/i18n/locales/zh';export {mountLiquidGlassStudio} from './src/renderer/src/services/liquidGlassStudio';export {STUDIO_BLUR_RADIUS,studioBlurSigma} from './src/renderer/src/services/liquidGlassProfile';export {default as eventBus} from './src/renderer/src/utils/eventBus';export {useCurrentSongTags} from './src/renderer/src/hooks/useCurrentSongTags';`
       },
       bundle: true,
       write: false,
@@ -508,10 +572,10 @@ app.whenReady().then(async () => {
             build.onLoad(
               {
                 filter:
-                  /(?:BaseDialog|PlayQueueDrawer|SongDetailsDialog|SongTagDialog|AddSongsToPlaylistDialog)\.vue$/
+                  /(?:BaseDialog|PlayQueueDrawer|SongDetailsDialog|AddSongsToPlaylistDialog)\.vue$/
               },
               ({ path: filename }) => ({
-                contents: `import {h} from 'vue';export default {inheritAttrs:false,props:['modelValue'],emits:['update:modelValue'],render(){return this.modelValue?h('div',{'data-fixture-dialog':${JSON.stringify(path.basename(filename, '.vue'))}},[h('button',{onClick:()=>this.$emit('update:modelValue',false)},'Close')]):null}}`,
+                contents: `import {h} from 'vue';export default {inheritAttrs:false,props:['modelValue'],emits:['update:modelValue'],render(){return this.modelValue?h('div',{'data-fixture-dialog':${JSON.stringify(path.basename(filename, '.vue'))}},[h('button',{onClick:()=>this.$emit('update:modelValue',false)},'Close'),this.$slots.default?.()]):null}}`,
                 loader: 'js'
               })
             )

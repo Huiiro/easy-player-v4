@@ -381,7 +381,8 @@ try {
       true
     )
   db.exec(`INSERT INTO song_list(id,name) VALUES(1,'Playlist'); INSERT INTO song_list_item(song_list_id,song_id) VALUES(1,1);
-    INSERT INTO tag(id,name) VALUES(1,'Tag'); INSERT INTO song_tag(song_id,tag_id) VALUES(1,1);
+    INSERT INTO tag(id,name) VALUES(1,'Tag'),(2,'Other tag');
+    INSERT INTO song_tag(song_id,tag_id) VALUES(1,1),(3,1),(3,2),(10,2);
     INSERT INTO history(song_id,play_time) VALUES(1,'2026-10-16 00:00:00')`)
   const emptyPlaylist = repo.createPlaylist({ name: 'Empty count fixture' })
   assert.equal(repo.listPlaylists().find((item) => item.id === emptyPlaylist.id).songCount, 0)
@@ -467,6 +468,13 @@ try {
     [14, 10, 1, 3],
     'New additions appear before manually ordered songs'
   )
+  const taggedPage = repo.queryPlaylistSongs(orderedPlaylist.id, { tags: [1, 2], size: 2 })
+  assert.equal(taggedPage.total, 3, 'A song with both selected tags is counted once')
+  assert.deepEqual(
+    taggedPage.data.map((song) => song.id),
+    [10, 1],
+    'Playlist filtering matches either tag within the playlist and preserves its order'
+  )
   repo.deletePlaylists([orderedPlaylist.id])
 
   assert.equal(repo.getLikedPlaylistCover().songCount, repo.querySongs({ preference: 1 }).total)
@@ -481,6 +489,18 @@ try {
   assert.deepEqual(
     repo.querySongs({ search: 'dx', tags: [1] }).data.map((song) => song.id),
     [1]
+  )
+  assert.deepEqual(
+    repo
+      .querySongs({ search: 'dx', tags: [1, 2], sortBy: 'id', sortOrder: 'asc' })
+      .data.map((song) => song.id),
+    [1, 10],
+    'Library filtering matches either tag while still requiring a text match'
+  )
+  assert.deepEqual(
+    repo.getLocalFolderSongs(1, '', [1, 2]).map((song) => song.id),
+    [3, 1],
+    'Folder filtering matches either tag only within the local folder'
   )
   const page = repo.querySongs({ search: 'dx', size: 1, page: 2, sortBy: 'id', sortOrder: 'asc' })
   assert.equal(page.total, 2)

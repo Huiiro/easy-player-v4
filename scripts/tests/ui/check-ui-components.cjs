@@ -41,6 +41,8 @@ app.whenReady().then(async () => {
           import zh from './src/renderer/src/i18n/locales/zh';
           import eventBus from './src/renderer/src/utils/eventBus';
           import SongDetailsDialog from './src/renderer/src/components/songlist/SongDetailsDialog.vue';
+          export {default as TagManagerDialog} from './src/renderer/src/components/tag/TagManagerDialog.vue';
+          export {default as BatchTagDialog} from './src/renderer/src/components/tag/BatchTagDialog.vue';
           export { Vue, UI, createI18n, FloatingPanel, floatingPosition, fromHex, rgbaToHex, hsvaToRgba, AppPageOutlet, PlayerPanelTransition, createRouter, createMemoryHistory, useEqEditor, useSongSelection, useCardLibrary, useSongActions, useFooterSwipe, useSeekProgress, useSongActivation, DspEffectEditor, AudioOutputSettings, AudioChainDiagnostics, AudioControlPanelV2, createPinia, LibrarySettings, SongDetailsDialog, GlobalNotifications, DuplicateTaskHost, eventBus, zh, en };`,
         resolveDir: process.cwd()
       },
@@ -129,6 +131,7 @@ app.whenReady().then(async () => {
     const results = await window.webContents.executeJavaScript(`(async () => {
       const { Vue, UI, createI18n, FloatingPanel, floatingPosition, fromHex, rgbaToHex, hsvaToRgba, AppPageOutlet, PlayerPanelTransition, createRouter, createMemoryHistory, useEqEditor, useSongSelection, useCardLibrary, useSongActions, useFooterSwipe, useSeekProgress, useSongActivation, DspEffectEditor, AudioOutputSettings, AudioChainDiagnostics, AudioControlPanelV2, createPinia, LibrarySettings, SongDetailsDialog, GlobalNotifications, DuplicateTaskHost, eventBus, en } = Checks;
       const { createApp, h, reactive, nextTick, onMounted, onActivated } = Vue;
+      const { TagManagerDialog, BatchTagDialog } = Checks;
       const results = [];
       function check(value, message) { if (!value) throw new Error(message); results.push(message); }
       const wait = async (ms = 100) => { await nextTick(); await new Promise(resolve => setTimeout(resolve, ms)); };
@@ -138,7 +141,7 @@ app.whenReady().then(async () => {
         const state = reactive(props);
         activeApp = createApp({ render: () => h(component, state, slots) });
         activeApp.use(createPinia());
-        activeApp.use(createI18n({ legacy:false, locale:'en', missingWarn:false, fallbackWarn:false, messages:{ en:{ ap:en.ap, settings:{autoImportSongsAdded:'Automatically imported {count} new songs'}, common:{close:'Close',cancel:'Cancel'}, ui:{clear:'Clear',selectPlaceholder:'Select',empty:'Empty',color:'Color',colorValue:'Color value',presets:'Presets',hue:'Hue',saturation:'Saturation',brightness:'Brightness',alpha:'Opacity'} } } }));
+        activeApp.use(createI18n({ legacy:false, locale:'en', missingWarn:false, fallbackWarn:false, messages:{ en:{ ap:en.ap, tags:en.tags, settings:{autoImportSongsAdded:'Automatically imported {count} new songs'}, common:{close:'Close',cancel:'Cancel'}, ui:{clear:'Clear',selectPlaceholder:'Select',empty:'Empty',color:'Color',colorValue:'Color value',presets:'Presets',hue:'Hue',saturation:'Saturation',brightness:'Brightness',alpha:'Opacity'} } } }));
         activeApp.mount('#app'); await wait(); return state;
       }
       window.__activationUi=reactive({songPlayTrigger:'double'});
@@ -280,6 +283,48 @@ app.whenReady().then(async () => {
       const messages = UI.useMessage(); messages.clear(); messages.configure({max:2});
       const first = messages.add({message:'Same',dedupeKey:'same',duration:0}); check(messages.add({message:'Same',dedupeKey:'same'}) === first, 'messages deduplicate by explicit key');
       let removals = 0; messages.add({message:'Second',duration:30,onClose:()=>removals++}); messages.clear(); await wait(60); check(messages.messages.value.length === 0 && removals === 1, 'message removal clears timers and invokes close once');
+      let catalog=[{id:1,name:'Evening',color:'#9670e0',description:'Existing note'},{id:2,name:'Live',color:'#50aeba'}];
+      const batchWrites=[];
+      window.api={database:{command:async(action,params)=>{
+        if(action==='listTags')return {success:true,data:catalog.map(tag=>({...tag}))};
+        if(action==='createTag')catalog.push({id:3,...params});
+        if(action==='updateTag')Object.assign(catalog.find(tag=>tag.id===params.id),params.input);
+        if(action==='reorderTags')catalog=params.ids.map(id=>catalog.find(tag=>tag.id===id));
+        if(action==='deleteTag')catalog=catalog.filter(tag=>tag.id!==params.id);
+        if(action==='setSongTag')batchWrites.push(params);
+        return {success:true,data:true};
+      }}};
+      state=await mount(TagManagerDialog,{modelValue:true,selectedIds:[],'onUpdate:selectedIds':ids=>state.selectedIds=ids});
+      const filterSection=()=>document.querySelector('.tag-filter-section');
+      const tagRows=()=>[...document.querySelectorAll('.tag-library-row')];
+      const filters=()=>[...filterSection().querySelectorAll('.tag-chip')];
+      const filterBoxes=filters().map(button=>button.getBoundingClientRect());
+      check(Math.abs(filterBoxes[0].width-filterBoxes[1].width)<1 && Math.abs(filterBoxes[0].top-filterBoxes[1].top)<1,'Tag filters align on a consistent grid');
+      filters()[0].click();await nextTick();filters()[1].click();await wait();
+      check(state.selectedIds.join()==='1,2' && filters().every(button=>button.getAttribute('aria-pressed')==='true'),'Tag filter chips support multiple selections and report their state');
+      tagRows()[0].querySelector('.tag-drag-handle').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));await wait();
+      check(catalog.map(tag=>tag.id).join()==='2,1' && filters()[0].textContent.trim()==='Live','Reordering also updates the filter chip order');
+      const renameInput=tagRows()[1].querySelector('input');renameInput.value='Night';renameInput.dispatchEvent(new Event('change',{bubbles:true}));await wait();
+      check(catalog[1].name==='Night' && catalog[1].description==='Existing note' && filters()[1].textContent.trim()==='Night','Rename updates the display and retains tag metadata');
+      tagRows()[1].querySelector('.ep-color-trigger').click();await wait();
+      document.querySelector('.ep-color-picker button[aria-label="#ff4500"]').click();await wait();
+      check(catalog[1].color.toLowerCase()==='#ff4500','Tag color changes use the existing picker');
+      const newTag=document.querySelector('.tag-create input');newTag.value='Road trip';newTag.dispatchEvent(new Event('input',{bubbles:true}));await nextTick();
+      document.querySelector('.tag-create button[type=submit]').click();await wait();
+      check(catalog[2].name==='Road trip' && tagRows().length===3,'Creating a tag adds it to both manager sections');
+      tagRows()[0].querySelector('.tag-delete').click();await wait();
+      check(document.querySelectorAll('.ep-dialog-panel').length===2 && catalog.length===3,'Tag deletion still requires confirmation');
+      document.querySelector('.ep-dialog-panel .ep-button--danger').click();await wait();
+      check(catalog.map(tag=>tag.id).join()==='1,3' && state.selectedIds.join()==='1','Deleting removes the tag and clears its active filter');
+      [...document.querySelectorAll('.ep-dialog-footer button')].find(button=>button.textContent.trim()===en.tags.clearFilter).click();await wait();
+      check(state.selectedIds.length===0,'Manager clears the active filters');
+      state=await mount(BatchTagDialog,{modelValue:true,songIds:[7,8],'onUpdate:modelValue':open=>state.modelValue=open});
+      const batchButton=label=>[...document.querySelectorAll('.ep-dialog-footer button')].find(button=>button.textContent.trim()===label);
+      check(batchButton(en.tags.add).disabled && batchButton(en.tags.remove).disabled,'Batch actions wait for an explicit tag selection');
+      document.querySelector('.tag-chip').click();await nextTick();batchButton(en.tags.add).click();await wait();
+      check(!state.modelValue && batchWrites[0].tagId===1 && batchWrites[0].included && batchWrites[0].songIds.join()==='7,8','Batch add retains selected songs and tag');
+      state.modelValue=true;await wait();batchButton(en.tags.remove).click();await wait();
+      check(!state.modelValue && batchWrites[1].tagId===1 && !batchWrites[1].included,'Batch remove still uses the selected tag');
       let selection;
       window.__activationUi=reactive({autoImportLocalMusic:true,showAutoImportNotifications:true});
       let onAutoImport,autoImportUnsubscribed=0,autoImportRefreshes=0;

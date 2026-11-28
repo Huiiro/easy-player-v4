@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SongTagList from '@/components/tag/SongTagList.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
@@ -255,16 +256,7 @@ watch(
       </section>
       <section v-if="song.tags?.length">
         <h3 class="mb-2 font-semibold">{{ t('songDetails.tags') }}</h3>
-        <div class="flex flex-wrap gap-1.5">
-          <span
-            v-for="tag in song.tags"
-            :key="tag.id"
-            class="rounded-full px-2 py-0.5 text-xs text-white"
-            :style="{ backgroundColor: tag.color || '#7c3aed' }"
-          >
-            {{ tag.name }}
-          </span>
-        </div>
+        <SongTagList :tags="song.tags" />
       </section>
     </div>
   </BaseDialog>

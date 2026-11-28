@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, ref } from 'vue'
 import { usePlaybackLifecycle } from '@/hooks/usePlaybackLifecycle'
+import { useCurrentSongTags } from '@/hooks/useCurrentSongTags'
 import Header from '@/views/layout/header/Index.vue'
 import Sidebar from '@/views/layout/sidebar/Index.vue'
 import AppPageOutlet from '@/components/layout/AppPageOutlet.vue'
@@ -18,7 +19,8 @@ const DesktopLyricsSync = defineAsyncComponent(
 
 const CardView = defineAsyncComponent(() => import('@/views/layout/card/Index.vue'))
 
-const { ui } = usePlaybackLifecycle()
+const { ui, player } = usePlaybackLifecycle()
+const currentSongTags = useCurrentSongTags(() => player.currentQueueSong)
 const footerState = ref({ collapsed: false, hidden: false })
 const backgroundContentDark = ref(ui.resolvedAppearance.contentDark)
 </script>
@@ -70,11 +72,11 @@ const backgroundContentDark = ref(ui.resolvedAppearance.contentDark)
         class="footer-motion pointer-events-none absolute inset-x-0 bottom-0 z-20"
         :class="ui.showPlayer ? 'translate-y-[calc(100%+1rem)] opacity-0 pointer-events-none' : ''"
       >
-        <FootBar @layout-change="footerState = $event" />
+        <FootBar :song-tags="currentSongTags" @layout-change="footerState = $event" />
       </footer>
 
       <PlayerPanelTransition :open="ui.showPlayer">
-        <PlayerPanel />
+        <PlayerPanel :song-tags="currentSongTags" />
       </PlayerPanelTransition>
     </div>
   </div>

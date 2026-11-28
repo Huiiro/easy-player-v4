@@ -18,6 +18,7 @@ app.whenReady().then(async () => {
         export {default as Drawer} from './src/renderer/src/components/ui/BaseDrawer.vue';
         export {default as Details} from './src/renderer/src/components/songlist/SongDetailsDialog.vue';
         export {default as Playlists} from './src/renderer/src/components/songlist/AddSongsToPlaylistDialog.vue';
+        export {default as Tags} from './src/renderer/src/components/tag/TagManagerDialog.vue';
         export {default as Cropper} from './src/renderer/src/components/cropper/CropperDialog.vue';
         export {mountGlassComponentEffects} from './src/renderer/src/services/liquidGlassComponents';
         export {default as zh} from './src/renderer/src/i18n/locales/zh';`,
@@ -293,6 +294,71 @@ app.whenReady().then(async () => {
       staleLoadsIgnored: true,
       initialPlaylistLoad: true
     })
+    await run(`modalApp.unmount();
+      window.tagState=Fixture.Vue.reactive({open:true,selectedIds:[1]});
+      let tags=[{id:1,name:'Evening',color:'#9670e0'},{id:2,name:'Live',color:'#50aeba'}];
+      window.api.database.command=async(action,params)=>{
+        if(action==='listTags')return {success:true,data:tags};
+        if(action==='deleteTag')tags=tags.filter(tag=>tag.id!==params.id);
+        return {success:true,data:true};
+      };
+      modalApp=Fixture.Vue.createApp({render:()=>Fixture.Vue.h(Fixture.Tags,{modelValue:tagState.open,selectedIds:tagState.selectedIds,'onUpdate:modelValue':value=>tagState.open=value,'onUpdate:selectedIds':ids=>tagState.selectedIds=ids})}).use(Fixture.createI18n({legacy:false,locale:'zh',messages:{zh:Fixture.zh}}));
+      modalApp.mount('#app');void 0`)
+    const clickAt = async (x, y) => {
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type,
+          x,
+          y,
+          button: 'left',
+          clickCount: 1
+        })
+      }
+    }
+    const clickTagControl = async (selector) => {
+      const { x, y } = await run(`(()=>{
+        const {x,y,width,height}=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+        return {x:x+width/2,y:y+height/2}
+      })()`)
+      await clickAt(x, y)
+    }
+    await until(`document.querySelectorAll('.tag-library-row').length===2`, 'Tag manager loads')
+    const openDelete = async () => {
+      await clickTagControl('.tag-delete')
+      await until(
+        `document.querySelectorAll('.ep-dialog-panel').length===2&&!document.querySelector('.ep-button--danger').closest('.ep-dialog-panel').getAnimations().length`,
+        'Tag deletion opens its confirmation over the manager'
+      )
+    }
+    const expectManager = async (tagCount, action) => {
+      await until(
+        `tagState.open&&document.querySelectorAll('.ep-dialog-panel').length===1&&document.querySelectorAll('.tag-library-row').length===${tagCount}`,
+        `${action} closes only the delete confirmation`
+      )
+    }
+    await openDelete()
+    await clickTagControl('.ep-button--cancel')
+    await expectManager(2, 'Cancel')
+    await openDelete()
+    await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'Escape',
+      code: 'Escape',
+      windowsVirtualKeyCode: 27
+    })
+    await expectManager(2, 'Escape')
+    await openDelete()
+    await clickAt(8, 8)
+    await expectManager(2, 'Clicking the confirmation backdrop')
+    await openDelete()
+    await clickTagControl('.ep-button--danger')
+    await expectManager(1, 'Confirming deletion')
+    assert.deepEqual(
+      await run('[...tagState.selectedIds]'),
+      [],
+      'The deleted tag is cleared from filters'
+    )
+    reports.push({ tagConfirmationKeepsManagerOpen: true })
     await run(`modalApp.unmount();window.crop=Fixture.Vue.reactive({open:true,url:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="green"/></svg>'});
       modalApp=Fixture.Vue.createApp({render:()=>Fixture.Vue.h(Fixture.Cropper,{modelValue:crop.open,imageUrl:crop.url,'onUpdate:modelValue':value=>crop.open=value})}).use(Fixture.createI18n({legacy:false,locale:'zh',messages:{zh:Fixture.zh}}));modalApp.mount('#app');void 0`)
     await until(`!!document.querySelector('.cropper-container')`, 'Cropper initializes after enter')
