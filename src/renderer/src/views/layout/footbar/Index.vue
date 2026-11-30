@@ -176,15 +176,7 @@ const playModeIcon = computed(() => {
   }
   return icons[player.playMode]
 })
-const playModeLabel = computed(() => {
-  const labels: Record<PlayMode, string> = {
-    [PlayMode.Sequential]: 'queue.sequential',
-    [PlayMode.List]: 'queue.list',
-    [PlayMode.Single]: 'queue.single',
-    [PlayMode.Random]: 'queue.random'
-  }
-  return t(labels[player.playMode])
-})
+const playModeLabel = computed(() => t(player.playModeLabelKey))
 
 function togglePlayback(): void {
   if (player.isPlaying) {
@@ -565,6 +557,7 @@ onBeforeUnmount(() => {
           <button
             class="ep-footer-action-mode grid size-8 place-items-center rounded-full text-text transition hover:scale-105 hover:bg-text/10"
             :title="playModeLabel"
+            :aria-label="playModeLabel"
             @click.stop="cyclePlayMode"
           >
             <SvgIcon :name="playModeIcon" class-name="size-5" />

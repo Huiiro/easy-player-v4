@@ -177,6 +177,15 @@ export const usePlayerStore = defineStore('player', () => {
   const currentQueueIndex = ref(-1)
   const playMode = ref<PlayMode>(PlayMode.List)
   const smartShuffleEnabled = ref(false)
+  const playModeLabelKey = computed(() => {
+    const labels: Record<PlayMode, string> = {
+      [PlayMode.Sequential]: 'queue.sequential',
+      [PlayMode.List]: 'queue.list',
+      [PlayMode.Single]: 'queue.single',
+      [PlayMode.Random]: smartShuffleEnabled.value ? 'settings.smartShuffle' : 'queue.random'
+    }
+    return labels[playMode.value]
+  })
   const shufflePlayedSongIds = new Set<number>()
   let normalShuffleOrder: number[] | null = null
   let normalShuffleStartsRound = false
@@ -2590,6 +2599,7 @@ export const usePlayerStore = defineStore('player', () => {
     smartShuffleEnabled,
     stopAfterCurrent,
     // Computed
+    playModeLabelKey,
     isPlaying,
     isPaused,
     progress,

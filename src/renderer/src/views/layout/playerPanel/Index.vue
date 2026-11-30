@@ -274,9 +274,7 @@ const trackArtist = computed(() => {
 const playModeIcon = computed(
   () => ['control-order', 'control-loop', 'control-single', 'control-shuffle'][player.playMode]
 )
-const playModeLabel = computed(() =>
-  t(['queue.sequential', 'queue.list', 'queue.single', 'queue.random'][player.playMode])
-)
+const playModeLabel = computed(() => t(player.playModeLabelKey))
 const lyricsOffsetLabel = computed(() => {
   const seconds = player.lyricsOffsetMs / 1000
   return `${seconds > 0 ? '+' : ''}${seconds.toFixed(1)}s`

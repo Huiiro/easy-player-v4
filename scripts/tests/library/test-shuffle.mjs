@@ -523,6 +523,7 @@ for (const weighted of [false, true]) {
   p.state = 'playing'
   p.setPlayMode(1)
   await p.setSmartShuffleEnabled(weighted)
+  assert.equal(p.playModeLabelKey, weighted ? 'settings.smartShuffle' : 'queue.random')
   p.transitionConfig.gaplessEnabled = false
   p.subscribeToEvents()
   await p.playCollection(songs, songs[0].id)
@@ -548,6 +549,7 @@ for (const weighted of [false, true]) {
   assert.notEqual(p.currentQueueSong.id, removedCurrent)
   const stableId = p.currentQueueSong.id
   await p.setSmartShuffleEnabled(!weighted)
+  assert.equal(p.playModeLabelKey, weighted ? 'queue.random' : 'settings.smartShuffle')
   assert.notEqual(
     p.queue[p.getNextQueueIndex()].id,
     stableId,
