@@ -4,6 +4,12 @@ import { t } from '../i18n'
 import { Logger } from './loggerService'
 import type { TaskbarAction } from './taskbarPlaybackService'
 
+interface ThumbnailPlaybackState {
+  hasTrack: boolean
+  isPlaying: boolean
+  title: string
+}
+
 export function createThumbnailPlaybackControls(options: {
   platform: string
   window: () => BrowserWindow | null
@@ -11,10 +17,10 @@ export function createThumbnailPlaybackControls(options: {
   onAction: (action: TaskbarAction) => void
 }): {
   attach: (window: BrowserWindow) => void
-  update: (state?: { hasTrack: boolean; isPlaying: boolean }) => void
+  update: (state?: ThumbnailPlaybackState) => void
   dispose: () => void
 } {
-  let state = { hasTrack: false, isPlaying: false }
+  let state: ThumbnailPlaybackState = { hasTrack: false, isPlaying: false, title: '' }
   let disposed = false
   let retry: ReturnType<typeof setTimeout> | undefined
   let attempts = 0
@@ -31,7 +37,10 @@ export function createThumbnailPlaybackControls(options: {
     }
     if (disposed || options.platform !== 'win32') return
     const window = options.window()
-    if (!window || window.isDestroyed() || !window.isVisible()) return
+    if (!window || window.isDestroyed()) return
+    const title = (state.hasTrack && state.title.trim()) || 'Easy Player'
+    if (window.getTitle() !== title) window.setTitle(title)
+    if (!window.isVisible()) return
     cancelRetry()
     const theme = nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'dark' : 'light'
     const buttons = (['previous', 'toggle', 'next'] as const).map((action): ThumbarButton => {
@@ -81,6 +90,9 @@ export function createThumbnailPlaybackControls(options: {
   return {
     attach(window) {
       if (options.platform !== 'win32' || disposed) return
+      window.on('page-title-updated', (event) => {
+        if (!disposed && options.window() === window) event.preventDefault()
+      })
       window.once('ready-to-show', refresh)
       const shown = (): void => {
         cancelRetry()

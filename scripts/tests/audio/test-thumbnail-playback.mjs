@@ -52,6 +52,8 @@ function harness(platform = 'win32', visible = true) {
       destroyed: false,
       visible,
       calls: 0,
+      title: 'Initial title',
+      titleUpdates: 0,
       failNext: false,
       isVisible() {
         return this.visible
@@ -59,6 +61,13 @@ function harness(platform = 'win32', visible = true) {
       buttons: [],
       isDestroyed() {
         return this.destroyed
+      },
+      getTitle() {
+        return this.title
+      },
+      setTitle(title) {
+        this.title = title
+        this.titleUpdates++
       },
       setThumbarButtons(buttons) {
         this.calls++
@@ -93,12 +102,17 @@ function harness(platform = 'win32', visible = true) {
 }
 const h = harness()
 assert.equal(h.window().buttons.length, 3)
+assert.equal(h.window().getTitle(), 'Easy Player')
 h.window().buttons.forEach((button) => {
   assert.equal(button.flags[0], 'disabled')
   button.click()
 })
 assert.equal(h.actions.length, 0)
-h.controls.update({ hasTrack: true, isPlaying: true })
+h.controls.update({ hasTrack: true, isPlaying: true, title: '第一首歌' })
+assert.equal(h.window().getTitle(), '第一首歌')
+const pageTitle = new Event('page-title-updated', { cancelable: true })
+h.window().emit('page-title-updated', pageTitle)
+assert.ok(pageTitle.defaultPrevented, 'renderer navigation cannot replace the current track title')
 assert.equal(h.window().buttons[1].tooltip, '暂停')
 assert.ok(h.window().buttons[1].icon.file.endsWith('pause-light.png'))
 h.window().buttons.forEach((button) => {
@@ -116,21 +130,30 @@ h.replace()
 stale.click()
 assert.equal(h.actions.length, 3)
 assert.equal(h.window().buttons[1].tooltip, 'Pause')
-h.controls.update({ hasTrack: true, isPlaying: false })
+assert.equal(h.window().getTitle(), '第一首歌', 'replacement window inherits the track title')
+h.controls.update({ hasTrack: true, isPlaying: true, title: ' Second song ' })
+assert.equal(h.window().getTitle(), 'Second song')
+const titleUpdates = h.window().titleUpdates
+h.controls.update({ hasTrack: true, isPlaying: false, title: 'Second song' })
+assert.equal(h.window().titleUpdates, titleUpdates, 'pausing does not rewrite an unchanged title')
 assert.equal(h.window().buttons[1].tooltip, 'Play')
 assert.ok(h.window().buttons[1].icon.file.endsWith('play-dark.png'))
-h.controls.update({ hasTrack: false, isPlaying: false })
+h.controls.update({ hasTrack: false, isPlaying: false, title: 'Second song' })
+assert.equal(h.window().getTitle(), 'Easy Player')
 h.window().buttons[1].click()
 assert.equal(h.actions.length, 3)
 h.controls.dispose()
 assert.equal(h.theme.listenerCount('updated'), 0)
 const other = harness('darwin')
-other.controls.update({ hasTrack: true, isPlaying: true })
+other.controls.update({ hasTrack: true, isPlaying: true, title: 'Other platform' })
 assert.equal(other.window().buttons.length, 0)
+assert.equal(other.window().getTitle(), 'Initial title')
 assert.equal(other.theme.listenerCount('updated'), 0)
 other.controls.dispose()
 const delayed = harness('win32', false)
+delayed.controls.update({ hasTrack: true, isPlaying: false, title: 'Hidden window track' })
 assert.equal(delayed.window().calls, 0, 'hidden windows defer toolbar registration')
+assert.equal(delayed.window().getTitle(), 'Hidden window track')
 delayed.window().visible = true
 delayed.window().failNext = true
 delayed.window().emit('show')
@@ -139,5 +162,5 @@ assert.equal(delayed.window().calls, 2, 'registration is retried after Windows r
 assert.equal(delayed.window().buttons.length, 3)
 delayed.controls.dispose()
 console.log(
-  'Thumbnail controls passed: actions, disabled state, playback icons, locale, theme, window replacement and platform isolation'
+  'Thumbnail controls passed: actions, playback icons, song titles, locale, theme, window replacement and platform isolation'
 )

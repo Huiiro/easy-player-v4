@@ -165,7 +165,7 @@ for (const route of ['tray', 'normal']) {
     globalShortcut: { unregisterAll() {} },
     taskbarPlayback: noDispose,
     thumbnailPlayback: noDispose,
-    taskbarCover: noDispose,
+    taskbarPreview: noDispose,
     systemMedia: {
       dispose: () =>
         smtcClosing.then(() => {
@@ -181,6 +181,7 @@ for (const route of ['tray', 'normal']) {
         order.push('stop-search')
       }
     },
+    audioFeatureService: undefined,
     stopLibraryAutoImport: () => order.push('stop-library'),
     stopDuplicateScans: () => order.push('stop-scans'),
     shutdownPlugins() {},

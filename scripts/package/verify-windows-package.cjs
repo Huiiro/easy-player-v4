@@ -62,7 +62,7 @@ const unexpectedNativeFiles = nativeEntries.filter(
     (![
       'easy_player_native.node',
       'easy_player_smtc.node',
-      'easy_player_window.node',
+      'easy_player_window_preview.node',
       'easy_player_taskbar.exe',
       'ffmpeg.exe',
       'ffmpeg-runtime.json',
@@ -80,7 +80,7 @@ if (unexpectedNativeFiles.length) {
 for (const name of [
   'easy_player_native.node',
   'easy_player_smtc.node',
-  'easy_player_window.node',
+  'easy_player_window_preview.node',
   'easy_player_taskbar.exe',
   'samplerate.dll',
   'SoundTouch.dll',

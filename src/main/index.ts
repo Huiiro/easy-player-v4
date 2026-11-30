@@ -22,7 +22,7 @@ import { createReadStream, existsSync, promises as fs } from 'node:fs'
 import { Readable } from 'node:stream'
 import { release as osRelease } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { basename, extname, isAbsolute, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { AudioEngineManager } from './audioEngine'
 import { registerIpcHandlers } from './ipc/audioIpcHandlers'
@@ -89,11 +89,11 @@ import {
 } from './utils/pathUtils'
 import { createTaskbarPlaybackControls } from './service/taskbarPlaybackService'
 import { createThumbnailPlaybackControls } from './service/thumbnailPlaybackService'
+import { createTaskbarWindowPreview } from './service/taskbarWindowPreview'
 import { createSystemMediaControls } from './service/systemMediaControlsService'
 import { createPlaybackCommandService } from './service/playbackCommandService'
 import { beginApplicationShutdown, onApplicationShutdown } from './service/applicationShutdown'
 import type { SystemMediaPlaybackState } from '../shared/systemMediaControls'
-import { createTaskbarCoverPreview } from './service/taskbarCoverPreview'
 import { createWindowMaterialManager } from './service/windowMaterialService'
 import { createWindowPresentation, revealPaintedWindow } from './service/windowPresentation'
 import { Logger } from './service/loggerService'
@@ -164,6 +164,10 @@ const thumbnailPlayback = createThumbnailPlaybackControls({
   iconsDirectory: getResourcePath(app.isPackaged, 'icons', 'thumbnail'),
   onAction: sendTrayAction
 })
+const taskbarPreview = createTaskbarWindowPreview({
+  platform: process.platform,
+  fallbackCover: getResourcePath(app.isPackaged, 'icons', 'easy-player.png')
+})
 
 const systemMediaCommands = createPlaybackCommandService(() => mainWindow)
 const systemMedia = createSystemMediaControls({
@@ -176,11 +180,6 @@ const systemMedia = createSystemMediaControls({
       if (!success) Logger.debug('[SMTC] Playback command was not applied', { action })
     })
   }
-})
-
-const taskbarCover = createTaskbarCoverPreview({
-  platform: process.platform,
-  fallback: getResourcePath(app.isPackaged, 'icons', 'easy-player.png')
 })
 
 const TRAFFIC_LIGHT_POSITION = { x: 16, y: 14 }
@@ -273,7 +272,7 @@ async function quitApplication(): Promise<void> {
   globalShortcut.unregisterAll()
   taskbarPlayback.dispose()
   thumbnailPlayback.dispose()
-  taskbarCover.dispose()
+  taskbarPreview.dispose()
   systemMediaCommands.dispose()
   await Promise.all([
     audioFeatureCleanup,
@@ -743,7 +742,7 @@ function createWindow(
   })
   const createdWindow = mainWindow
   thumbnailPlayback.attach(createdWindow)
-  taskbarCover.attach(createdWindow)
+  taskbarPreview.attach(createdWindow)
   void systemMedia
     .attach(createdWindow)
     .then(() => registerGlobalShortcuts(configuredGlobalShortcuts))
@@ -1166,12 +1165,17 @@ app.whenReady().then(() =>
           }
           updateTrayMenu()
           taskbarPlayback.update({ ...trayTrack, hasTrack: data.hasTrack === true })
-          taskbarCover.update(
+          taskbarPreview.updateCover(
             data.hasTrack === true && typeof data.cover === 'string' ? data.cover : undefined
           )
           thumbnailPlayback.update({
             isPlaying: trayTrack.isPlaying,
-            hasTrack: data.hasTrack === true
+            hasTrack: data.hasTrack === true,
+            title:
+              (typeof data.title === 'string' ? data.title.trim() : '') ||
+              (typeof data.filePath === 'string'
+                ? basename(data.filePath, extname(data.filePath))
+                : '')
           })
           const playback = ['idle', 'loading', 'ready', 'playing', 'paused', 'stopped'].includes(
             data.playbackState || ''

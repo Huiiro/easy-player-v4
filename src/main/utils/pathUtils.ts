@@ -146,12 +146,12 @@ export function getNativeAddonPath(isPackaged: boolean): string {
     : getProjectPath('build', 'native-addon', 'easy_player_native.node')
 }
 
-export function getWindowPreviewAddonPath(isPackaged: boolean): string {
-  return path.join(path.dirname(getNativeAddonPath(isPackaged)), 'easy_player_window.node')
-}
-
 export function getSystemMediaAddonPath(isPackaged: boolean): string {
   return path.join(path.dirname(getNativeAddonPath(isPackaged)), 'easy_player_smtc.node')
+}
+
+export function getWindowPreviewAddonPath(isPackaged: boolean): string {
+  return path.join(path.dirname(getNativeAddonPath(isPackaged)), 'easy_player_window_preview.node')
 }
 
 export function getStemRuntimeRoot(): string {

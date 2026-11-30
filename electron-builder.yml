@@ -66,7 +66,7 @@ win:
         # Package the runtime at the root only. Release/ contains the same
         # audio addon as a DLL. Include the three runtime modules explicitly.
         - 'easy_player_native.node'
-        - 'easy_player_window.node'
+        - 'easy_player_window_preview.node'
         - 'easy_player_smtc.node'
         - '*.dll'
         - 'ffmpeg.exe'

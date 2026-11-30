@@ -39,7 +39,7 @@ module.exports = async (context) => {
     'resources/lib/yt-dlp/win/yt-dlp.exe.manifest.json',
     'build/native-addon/easy_player_native.node',
     'build/native-addon/easy_player_smtc.node',
-    'build/native-addon/easy_player_window.node',
+    'build/native-addon/easy_player_window_preview.node',
     'build/taskbar-controls/bin/Release/easy_player_taskbar.exe',
     'resources/lib/fpcalc/win32-x64/fpcalc.exe',
     'resources/lib/fpcalc/win32-x64/manifest.json',

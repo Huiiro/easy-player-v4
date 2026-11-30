@@ -29,7 +29,7 @@ Windows 默认启用，在「设置 → 系统 → Windows 系统媒体控制」
 
 | 路径                              | 对当前项目的评价                                                                                              |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| 独立 Node-API 模块                | 推荐。与主窗口同进程，可直接绑定 HWND；已有 `easy_player_window.node` 的构建和加载方式可复用                  |
+| 独立 Node-API 模块                | 推荐。与主窗口同进程，可直接绑定 HWND                                                                         |
 | 渲染进程 `navigator.mediaSession` | 当前音频由原生引擎输出，不能仅凭设置 Web Media Session 元数据假定系统会建立正确会话，需要额外验证，不作为首选 |
 | 复用任务栏辅助 EXE                | 辅助进程不能直接使用主进程的 HWND 获取 SMTC；若自行创建窗口，还需处理独立进程的会话身份和生命周期，首版不采用 |
 
@@ -41,10 +41,10 @@ Windows 桌面接入使用 `ISystemMediaTransportControlsInterop::GetForWindow`�
 
 - `src/main/index.ts` 已维护主窗口、托盘状态和系统控制接入点；轻量播放模式会创建替代主窗口。
 - `src/main/service/thumbnailPlaybackService.ts` 已提供与窗口绑定、重建和退出释放的服务模式。
-- `src/main/service/taskbarCoverPreview.ts` 已有封面处理及异步版本校验逻辑，可复用处理思路。
+- `src/main/service/systemMediaControlsService.ts` 负责 SMTC 封面处理和异步版本校验。
 - `src/main/audioEngine/index.ts` 提供 `getStatus()` 和状态回调；真实播放状态可直接从主进程取得，无需订阅进度回调。
 - `src/renderer/src/stores/player/playerStore.ts` 持有队列、上一首、下一首及播放操作，并通过 `tray:update` 发布曲目信息。
-- `resources/lib/CMakeLists.txt` 已构建独立的 `easy_player_window.node`，可增加同级 SMTC target。
+- `resources/lib/CMakeLists.txt` 独立构建 `easy_player_smtc.node`。
 
 ## 数据流与职责
 
