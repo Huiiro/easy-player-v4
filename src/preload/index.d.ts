@@ -362,6 +362,7 @@ declare global {
           durationMs: number
           endReason: 'closed'
           startOrigin: 'automatic' | 'manual' | 'search' | 'return' | 'recommendation'
+          context?: { sessionId: string; queueKind: 'ordered' | 'shuffle' | 'recommendation' }
         }): { success: boolean; error?: string }
       }
       downloads: {

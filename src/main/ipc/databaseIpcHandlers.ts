@@ -3,6 +3,13 @@ import { ipcMain, type WebContents } from 'electron'
 import type { LibrarySortBy } from '../../shared/librarySort'
 import type { PlaybackSessionWrite } from '../../shared/playbackSession'
 import * as library from '../database/repository'
+import { getDatabase } from '../database'
+import { setRecommendationTempo } from '../recommendation/audioStore'
+import { getSimilarTracks, type RadioQuery } from '../recommendation/retrieval'
+import { getAudioLabCatalog, getAudioLabResult } from '../recommendation/audioLab'
+import type { AudioLabCatalogQuery, TempoRescanResult } from '../../shared/recommendationAudio'
+import { getRecommendationProfile } from '../recommendation/profileLab'
+import type { RecommendationProfileMode } from '../../shared/recommendationProfile'
 import {
   clearLessRecommended,
   getRecommendationScores,
@@ -150,7 +157,33 @@ const handlers = {
     getStatisticsState().enabled ? library.getTopPlayedSongs(limit) : [],
   getTopDurationSongs: ({ limit }: { limit?: number } = {}) =>
     getStatisticsState().enabled ? library.getTopDurationSongs(limit) : [],
-  getRecommendationScores: () => (getStatisticsState().enabled ? getRecommendationScores() : []),
+  getAudioLabCatalog: (query?: AudioLabCatalogQuery) => getAudioLabCatalog(getDatabase(), query),
+  getAudioLabResult: ({ seedSongId }: { seedSongId: number }) =>
+    getAudioLabResult(getDatabase(), seedSongId),
+  getRecommendationProfile: ({ mode }: { mode?: RecommendationProfileMode } = {}) =>
+    getStatisticsState().enabled ? getRecommendationProfile(getDatabase(), mode ?? 'live') : null,
+  getSimilarTracks: (input: { seedSongId: number; limit?: number }) =>
+    getSimilarTracks(getDatabase(), input, getStatisticsState().enabled),
+  getRadio: (input: RadioQuery) => library.getRadio(input, getStatisticsState().enabled),
+  getDailyDiscovery: (input: Parameters<typeof library.getDailyDiscovery>[0]) =>
+    getStatisticsState().enabled ? library.getDailyDiscovery(input) : null,
+  getSmartQueue: (input: Parameters<typeof library.getSmartQueue>[0]) =>
+    library.getSmartQueue(input, getStatisticsState().enabled),
+  setRecommendationTempo: ({ songId, bpm }: { songId: number; bpm: number | null }) =>
+    setRecommendationTempo(getDatabase(), songId, bpm),
+  getRecommendationScores: () =>
+    getStatisticsState().enabled
+      ? getRecommendationScores().map(
+          ({ songId, weight, recentEngagedPlays, preference, phase, transitions }) => ({
+            songId,
+            weight,
+            recentEngagedPlays,
+            preference,
+            phase,
+            transitions
+          })
+        )
+      : [],
   getRecommendations: ({ limit }: { limit?: number } = {}) =>
     getStatisticsState().enabled
       ? library.getRecommendations(limit)
@@ -318,7 +351,7 @@ const handlers = {
   getOverviewStats: () => (getStatisticsState().enabled ? library.getOverviewStats() : null)
 }
 
-export type DatabaseAction = keyof typeof handlers
+export type DatabaseAction = keyof typeof handlers | 'rescanRecommendationTempo'
 export interface DatabaseRequest {
   action: DatabaseAction
   params?: unknown
@@ -326,7 +359,34 @@ export interface DatabaseRequest {
 export type DatabaseResponse<T = unknown> =
   { success: true; data: T } | { success: false; error: string }
 
-export function registerDatabaseIpcHandlers(playbackRenderer: () => WebContents | undefined): void {
+export function registerDatabaseIpcHandlers(
+  playbackRenderer: () => WebContents | undefined,
+  requestAudioFeatures?: (songId: number) => void,
+  rescanTempo?: (songId: number) => Promise<TempoRescanResult> | undefined
+): void {
+  const registeredHandlers = {
+    ...handlers,
+    rescanRecommendationTempo: ({ songId }: { songId: number }) =>
+      rescanTempo?.(songId) ?? { status: 'unavailable' },
+    getSimilarTracks: (params: Parameters<typeof handlers.getSimilarTracks>[0]) => {
+      const result = handlers.getSimilarTracks(params)
+      if (
+        result.status === 'pending' ||
+        (result.status === 'ready' && result.seedFeatureVersion !== result.featureVersion)
+      )
+        requestAudioFeatures?.(params.seedSongId)
+      return result
+    },
+    getAudioLabResult: (params: Parameters<typeof handlers.getAudioLabResult>[0]) => {
+      const result = handlers.getAudioLabResult(params)
+      if (
+        result.status === 'pending' ||
+        (result.seed?.status === 'ready' && result.seed.featureVersion !== result.featureVersion)
+      )
+        requestAudioFeatures?.(params.seedSongId)
+      return result
+    }
+  }
   const savePlaybackSession = (
     sender: WebContents,
     input: PlaybackSessionWrite,
@@ -367,7 +427,7 @@ export function registerDatabaseIpcHandlers(playbackRenderer: () => WebContents 
         Logger.warn('[Database IPC] invalid request')
         return { success: false, error: t('invalidDatabaseRequest') }
       }
-      const handler = handlers[request.action] as Handler | undefined
+      const handler = registeredHandlers[request.action] as Handler | undefined
       if (!handler) {
         Logger.warn('[Database IPC] unknown action', { action: request.action })
         return { success: false, error: t('unknownDatabaseAction') }

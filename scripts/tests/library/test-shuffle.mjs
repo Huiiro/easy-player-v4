@@ -24,7 +24,7 @@ math.random = () => {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
   return seed / 2 ** 32
 }
-const smart = load('src/renderer/src/stores/player/smartShuffle.ts', {}, { Math: math })
+const smart = load('packages/recommendation-core/src/queueMatching.ts', {}, { Math: math })
 const sessionKeys = load('src/shared/playbackSession.ts')
 let saved
 let sessionSyncWrites = 0
@@ -47,6 +47,7 @@ const nextTrackResponses = []
 const openedPaths = []
 const broken = new Set()
 const playbackWarnings = []
+let onRadio
 const bridge = new Proxy(
   {
     stop: async () => {
@@ -120,7 +121,8 @@ const api = {
       saved = JSON.parse(JSON.stringify({ ...state, queue: queue ?? saved?.queue }))
       return { success: true, data: true }
     },
-    command: async () => ({ success: true, data: [] })
+    command: async (action, params) =>
+      action === 'getRadio' && onRadio ? onRadio(params) : { success: true, data: [] }
   },
   miniPlayer: { update() {}, onAction: () => () => {}, onRequestState: () => () => {} },
   system: { updateTray() {}, onTrayAction: () => () => {}, onSystemMediaAction: () => () => {} }
@@ -905,6 +907,41 @@ assert.equal(
   null,
   'late status from the previous transition cannot overwrite a manual selection'
 )
+const radio = player()
+radio.setPlayMode(1)
+const radioQueries = []
+onRadio = (query) => {
+  radioQueries.push(query)
+  const batch = radioQueries.length === 1 ? songs.slice(1, 3) : songs.slice(3, 5)
+  return { success: true, data: { items: batch.map((song) => ({ song })) } }
+}
+assert.equal(await radio.startRecommendationRadio(songs[0]), true)
+await settle()
+assert.deepEqual(
+  radioQueries.map((query) => query.limit),
+  [24, 24]
+)
+assert.deepEqual(
+  Array.from(radio.queue, (song) => song.id),
+  songs.slice(0, 5).map((song) => song.id)
+)
+assert.equal(radioQueries[1].seedSongId, songs[0].id, 'refills keep the original radio seed')
+assert.deepEqual(
+  Array.from(radioQueries[1].recentSongIds),
+  songs.slice(0, 3).map((song) => song.id)
+)
+assert.equal(radio.getNextQueueIndex(), 1, 'a radio queue follows the produced ordering')
+let lateRadio
+onRadio = () =>
+  new Promise((resolve) => {
+    lateRadio = resolve
+  })
+const pendingRadio = radio.startRecommendationRadio(songs[0])
+await settle()
+await radio.playCollection(songs.slice(1, 4), songs[1].id)
+lateRadio({ success: true, data: { items: [{ song: songs[0] }] } })
+assert.equal(await pendingRadio, false)
+assert.equal(radio.currentQueueSong.id, songs[1].id)
 console.log(
-  'Shuffle reservations, rounds, gapless, history, unavailable tracks and collection starts passed.'
+  'Shuffle reservations, rounds, gapless, history, unavailable tracks, collections and radio passed.'
 )

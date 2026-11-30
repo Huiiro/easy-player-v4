@@ -21,6 +21,8 @@ function loadTypeScript(file, imports = {}) {
     exports: moduleRef.exports,
     require: (name) => {
       if (name in imports) return imports[name]
+      if (name.startsWith('.'))
+        return loadTypeScript(path.resolve(path.dirname(file), name + '.ts'), imports)
       throw new Error(`Unexpected import: ${name}`)
     },
     Date,
@@ -90,13 +92,94 @@ try {
       .get(),
     { offset_ms: 1200, disable_network_lyrics: 1, instrumental: 1, preference: 1, play_times: 8 }
   )
+  databaseApi.closeDatabase()
+  for (const previousVersion of [2, 3, 4, 5]) {
+    const oldPath = path.join(databaseDirectory, `v${previousVersion}.db`)
+    const previous = new Database(oldPath)
+    previous.exec(schemaV1)
+    previous.exec(`
+      CREATE TABLE schema_migration(version INTEGER PRIMARY KEY);
+      INSERT INTO schema_migration VALUES (1), (2);
+      INSERT INTO folder (id,name,full_path,is_root_path,import_time) VALUES (1,'Test','/test',1,'2020-01-01');
+      INSERT INTO song (id,title,audio,folder_id,preference) VALUES (1,'Keep track','/test/1',1,1);
+      INSERT INTO song_list (id,name) VALUES (1,'Keep playlist');
+      INSERT INTO song_list_item (song_list_id,song_id,position) VALUES (1,1,7);
+      INSERT INTO play_history (id,song_id,started_at,played_ms) VALUES (1,1,1000,5000);
+    `)
+    if (previousVersion >= 3) {
+      const stamp = previous.prepare('INSERT INTO schema_migration VALUES (?)')
+      for (let version = 3; version <= previousVersion; version++) stamp.run(version)
+      previous.exec(schema.schemaV3)
+      previous.exec("INSERT INTO song_audio_features VALUES (1,'cached-file',5,'{}',0)")
+      if (previousVersion >= 4)
+        previous.exec('INSERT INTO song_recommendation_tempo VALUES (1,120.5)')
+      if (previousVersion === 5) {
+        previous.exec(`
+          UPDATE recommendation_feedback SET occurred_at = 2000;
+          INSERT INTO recommendation_play_context VALUES (1,'dev-session','recommendation');
+          INSERT INTO recommendation_audio_revision VALUES (1,3000);
+        `)
+      } else {
+        previous.exec(`
+          DROP TABLE recommendation_audio_revision;
+          DROP TABLE recommendation_play_context;
+          DROP TABLE recommendation_feedback;
+          DROP INDEX idx_play_history_started;
+        `)
+      }
+      if (previousVersion === 3)
+        previous.exec(`
+          DROP TRIGGER invalidate_song_recommendation_tempo;
+          DROP TABLE song_recommendation_tempo;
+        `)
+    }
+    previous.close()
+
+    const upgraded = databaseApi.initDatabase(oldPath)
+    assert.deepEqual(
+      upgraded.prepare('SELECT version FROM schema_migration ORDER BY version').pluck().all(),
+      [1, 2, DATABASE_SCHEMA_VERSION]
+    )
+    assert.equal(upgraded.prepare('SELECT position FROM song_list_item').pluck().get(), 7)
+    assert.equal(upgraded.prepare('SELECT played_ms FROM play_history').pluck().get(), 5000)
+    assert.equal(
+      upgraded.prepare('SELECT file_version FROM song_audio_features').pluck().get(),
+      previousVersion >= 3 ? 'cached-file' : undefined
+    )
+    assert.equal(
+      upgraded.prepare('SELECT bpm FROM song_recommendation_tempo').pluck().get(),
+      previousVersion >= 4 ? 120.5 : undefined
+    )
+    assert.deepEqual(
+      upgraded.prepare('SELECT preference FROM recommendation_feedback').pluck().all(),
+      [1]
+    )
+    if (previousVersion === 5) {
+      assert.equal(
+        upgraded.prepare('SELECT occurred_at FROM recommendation_feedback').pluck().get(),
+        2000
+      )
+      assert.equal(
+        upgraded.prepare('SELECT session_id FROM recommendation_play_context').pluck().get(),
+        'dev-session'
+      )
+      assert.equal(
+        upgraded.prepare('SELECT analyzed_at FROM recommendation_audio_revision').pluck().get(),
+        3000
+      )
+    }
+    assert.deepEqual(upgraded.pragma('foreign_key_check'), [])
+    databaseApi.closeDatabase()
+  }
 } finally {
   databaseApi.closeDatabase()
-  fs.rmSync(databasePath, { force: true })
+  for (const file of fs.readdirSync(databaseDirectory))
+    fs.rmSync(path.join(databaseDirectory, file), { force: true })
   fs.rmdirSync(databaseDirectory)
 }
 db.exec(schemaV1)
 db.exec(schemaV1)
+db.exec(schema.schemaV3)
 assert.equal(
   db.pragma('table_info(play_history)').find((column) => column.name === 'started_at').type,
   'INTEGER'
@@ -114,7 +197,7 @@ const songs = db.prepare(
    VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, 1, '2020-01-01 00:00:00')`
 )
 songs.run(1, 'Test 1', '/test/1', 'Artist A', 'Album X', 'Rock', 2002, 4, 180)
-songs.run(2, 'Test 2', '/test/2', null, null, null, null, 3, 180)
+songs.run(2, 'Test 2', '/test/2', null, null, null, null, 4, 180)
 songs.run(3, 'Test 3', '/test/3', null, null, null, null, 0, 180)
 songs.run(4, 'Test 4', '/test/4', null, null, null, null, 1, 180)
 songs.run(5, 'Test 5', '/test/5', 'Artist A', 'Album Y', 'Rock', 1995, 20, 240)
@@ -194,11 +277,13 @@ assert.equal(db.prepare('SELECT is_newest FROM song WHERE id = 3').get().is_newe
 assert.equal(db.prepare('SELECT is_newest FROM song WHERE id = 1').get().is_newest, 0)
 insertHistory.run(1, now - 86400_000, 170_000, 180_000, 'ended')
 insertHistory.run(1, now - 172800_000, 175_000, 180_000, 'ended')
-insertHistory.run(2, now - 86400_000, 4000, 180_000, 'next')
-insertHistory.run(2, now - 172800_000, 3000, 180_000, 'next')
+insertHistory.run(2, now - 4 * 3600_000, 4000, 180_000, 'next')
+insertHistory.run(2, now - 2 * 3600_000, 3000, 180_000, 'next')
+insertHistory.run(2, now - 3600_000, 3000, 180_000, 'next')
+db.exec("UPDATE play_history SET start_origin='recommendation' WHERE song_id=2")
 insertHistory.run(4, now - 86400_000, 3000, 180_000, 'ended')
-insertHistory.run(7, now - 86400_000, 3000, 180_000, 'selected')
-insertHistory.run(7, now - 172800_000, 3000, 180_000, 'previous')
+insertHistory.run(7, now - 4 * 3600_000, 3000, 180_000, 'selected')
+insertHistory.run(7, now - 2 * 3600_000, 3000, 180_000, 'previous')
 insertHistory.run(5, now - 86400_000, 3000, 240_000, 'next')
 insertHistory.run(5, now - 172800_000, 3000, 240_000, 'next')
 insertHistory.run(11, now - 100 * 86400_000, 170_000, 180_000, 'ended')
@@ -226,7 +311,238 @@ const {
 const { selectSmartNext } = loadTypeScript(
   path.join(__dirname, '../../../src/renderer/src/stores/player/smartShuffle.ts')
 )
+const { createListeningModel, DAY_MS } = loadTypeScript(
+  path.join(__dirname, '../../../packages/recommendation-core/src/listening.ts')
+)
+const { getRecommendationProfile } = loadTypeScript(
+  path.join(__dirname, '../../../src/main/recommendation/profileLab.ts')
+)
+{
+  const clock = new Date(now + DAY_MS)
+  clock.setHours(12, 0, 0, 0)
+  const at = clock.getTime()
+  const event = insertHistoryWithOrigin.run(8, at - 300_000, 170_000, 180_000, 'ended', 'search')
+  const live = getRecommendationProfile(db, 'live', at)
+  const daily = getRecommendationProfile(db, 'daily', at)
+  clock.setHours(0, 0, 0, 0)
+  assert.equal(live.asOf, at)
+  assert.equal(daily.asOf, clock.getTime())
+  assert.equal(live.profiles[2].kind, 'current')
+  assert.equal(live.profiles[2].anchors[0].track.title, 'Test 8')
+  assert.ok(live.profiles[2].weight > 0)
+  assert.equal(daily.profiles[2].anchors.length, 0)
+  assert.equal(daily.profiles[2].weight, 0)
+  assert.ok(live.profiles[1].mass > daily.profiles[1].mass)
+  db.prepare('DELETE FROM play_history WHERE id = ?').run(event.lastInsertRowid)
+}
+{
+  const day = DAY_MS
+  const date = new Date(2026, 10, 14, 12).getTime()
+  const tracks = ['piano', 'jazz', 'piano', 'jazz', 'electronic', 'electronic'].map(
+    (genre, index) => ({
+      id: index + 1,
+      artist: null,
+      album: null,
+      genre,
+      year: null,
+      duration: 180,
+      tags: [genre === 'piano' ? 10 : genre === 'jazz' ? 20 : 30]
+    })
+  )
+  const event = (songId, endedAt, sessionId, details = {}) => ({
+    songId,
+    startedAt: endedAt - 170000,
+    endedAt,
+    playedMs: 170000,
+    durationMs: 180000,
+    endReason: 'ended',
+    startOrigin: 'manual',
+    skipFeedback: 1,
+    sessionId,
+    queueKind: 'shuffle',
+    ...details
+  })
+  const longHistory = [
+    event(1, date - 30 * day, 'piano1'),
+    event(1, date - 33 * day, 'piano2'),
+    event(2, date - 40 * day, 'jazz1'),
+    event(2, date - 44 * day, 'jazz2')
+  ]
+  const long = createListeningModel(tracks, longHistory, new Map(), date)
+  assert.ok(long.score(3).personalization > 0 && long.score(4).personalization > 0)
+  const fresh = createListeningModel(
+    tracks,
+    [
+      ...longHistory,
+      event(5, date - day, 'electronic1'),
+      event(5, date - 2 * day, 'electronic2'),
+      event(5, date - 900000, 'electronic3')
+    ],
+    new Map(),
+    date
+  )
+  assert.ok(fresh.score(6).personalization > long.score(6).personalization)
+  assert.ok(fresh.score(6, true).personalization > fresh.score(6).personalization)
+  const [longProfile, shortProfile, currentProfile] = fresh.describeProfiles(true)
+  assert.ok(Math.abs(longProfile.weight + shortProfile.weight + currentProfile.weight - 1) < 1e-10)
+  assert.equal(shortProfile.weight, 0.3 * Math.min(1, shortProfile.mass / 5))
+  assert.equal(
+    longProfile.matchWeight,
+    longProfile.weight * (longProfile.mass / (longProfile.mass + 3))
+  )
+  assert.equal(currentProfile.anchors[0].id, 5)
+  const [emptyLong, emptyShort, emptyCurrent] = createListeningModel(
+    [],
+    [],
+    new Map(),
+    date
+  ).describeProfiles(true)
+  assert.equal(emptyLong.weight, 1)
+  assert.equal(emptyLong.matchWeight + emptyShort.matchWeight + emptyCurrent.matchWeight, 0)
+
+  const shortMass = (history) =>
+    createListeningModel(tracks, history, new Map(), date).describeProfiles(false)[1].mass
+  const recent = event(1, date - day, 'recent', { startOrigin: 'automatic' })
+  const baselineShort = shortMass([recent])
+  assert.ok(
+    Math.abs(shortMass([recent, event(1, date - 30 * day, 'old')]) - baselineShort - 1.1 / 64) <
+      1e-12
+  )
+  assert.equal(shortMass([recent, event(1, date - 30 * day - 1, 'old')]), baselineShort)
+
+  const minute = 60_000
+  const ongoing = [65, 40, 15].map((age) => event(2, date - age * minute, 'ongoing'))
+  const sessionMass = (history) =>
+    createListeningModel(tracks, history, new Map(), date).describeProfiles(true)[2].mass
+  const baselineSession = sessionMass(ongoing)
+  assert.ok(
+    Math.abs(
+      sessionMass([event(1, date - 90 * minute, 'ongoing'), ...ongoing]) - baselineSession - 1.1 / 8
+    ) < 1e-12
+  )
+  assert.equal(
+    sessionMass([event(1, date - 90 * minute - 1, 'ongoing'), ...ongoing]),
+    baselineSession
+  )
+  assert.equal(sessionMass([event(1, date - 90 * minute, 'earlier'), ...ongoing]), baselineSession)
+
+  const ticks = [
+    event(1, date - 6000000, 'sequence1'),
+    event(2, date - 5700000, 'sequence1'),
+    event(1, date - 2700000, 'sequence2'),
+    event(2, date - 2400000, 'sequence2')
+  ]
+  const graph = createListeningModel(tracks, ticks, new Map(), date)
+  assert.ok(graph.related.get(1).get(2) > 0)
+  assert.ok(graph.related.get(2).get(1) > 0)
+  assert.ok(graph.transitions.get(1).get(2) > 0)
+  assert.equal(graph.transitions.get(2)?.get(1), undefined)
+  const oneSession = createListeningModel(tracks, ticks.slice(0, 2), new Map(), date)
+  assert.equal(oneSession.related.get(1)?.get(2), undefined)
+
+  const feedback = new Map([
+    [1, { preference: -1, reducedAt: date - 28 * day }],
+    [2, { preference: -1, reducedAt: date - 29 * day }],
+    [3, { preference: -1, reducedAt: date - 56 * day - 1 }]
+  ])
+  const suppressed = createListeningModel(tracks, [], feedback, date)
+  assert.equal(suppressed.score(1).phase, 'suppressed')
+  assert.equal(suppressed.score(2).phase, 'recovering')
+  assert.equal(suppressed.score(3).phase, 'normal')
+  const skip = (end, sessionId, details = {}) =>
+    event(4, end, sessionId, {
+      playedMs: 4000,
+      startedAt: end - 4000,
+      endReason: 'next',
+      startOrigin: 'recommendation',
+      ...details
+    })
+  const a = skip(date - 4800000, 'same')
+  const b = skip(date - 4200000, 'same')
+  const c = skip(date - 30000, 'next')
+  const d = skip(date - 15000, 'third')
+  const declines = [a, b, c, d]
+  const model = (history, feedback = new Map(), at = date, catalog = tracks) =>
+    createListeningModel(catalog, history, feedback, at)
+  assert.equal(model([a, b]).score(4).implicit, 0)
+  assert.equal(model([a, b, c]).score(4).implicit, 0)
+  assert.equal(model(declines).score(4).phase, 'suppressed')
+  assert.equal(model(declines, new Map(), date + 8 * day).score(4).implicit, 0)
+  assert.equal(
+    model(declines.map((row) => ({ ...row, startOrigin: 'manual' }))).score(4).implicit,
+    0
+  )
+  const automaticDeclines = declines.map((row) => ({ ...row, startOrigin: 'automatic' }))
+  assert.equal(model(automaticDeclines).score(4).implicit, 0)
+  assert.equal(
+    model(automaticDeclines.map((row) => ({ ...row, queueKind: 'recommendation' }))).score(4).phase,
+    'suppressed'
+  )
+  assert.equal(
+    model(declines.map((row) => ({ ...row, endReason: 'selected' }))).score(4).implicit,
+    0
+  )
+  const liked = new Map([[4, { preference: 1 }]])
+  const likedSwitch = model(declines, liked)
+  assert.equal(likedSwitch.score(4).implicit, 0)
+  assert.ok(likedSwitch.score(4, true).rank < likedSwitch.score(4).rank)
+  const later = model(declines, liked, date + 30 * 60000)
+  assert.equal(later.score(4, true).rank, later.score(4).rank)
+  assert.equal(model([...declines, event(4, date - day, 'engaged')]).score(4).implicit, 0)
+  const reset = new Map([[4, { preference: 0, resetAt: d.startedAt + 1000 }]])
+  assert.equal(model(declines, reset).score(4).implicit, 0)
+  assert.equal(model([a, b, c, { ...d, skipFeedback: 0 }]).score(4).implicit, 0)
+  const partial = skip(date - 1000, 'brief', { playedMs: 14_000, startedAt: date - 15_000 })
+  assert.ok(model([partial]).score(4).familiarity > model([]).score(4).familiarity)
+  assert.equal(model([partial]).score(4).implicit, 0)
+
+  const first = event(4, date - 2 * day, 'first')
+  const repeat = event(4, date - day, 'repeat')
+  const affinity = (amount) => 1 - Math.exp(-amount / 3)
+  const firstEvidence = 1.1 * 2 ** (-2 / 90) + 0.15
+  assert.ok(
+    Math.abs(
+      model([first, repeat]).score(4).familiarity - affinity(firstEvidence + 1.5 * 2 ** (-1 / 90))
+    ) < 1e-10
+  )
+  assert.ok(
+    Math.abs(
+      model([first, { ...repeat, startOrigin: 'automatic' }]).score(4).familiarity -
+        affinity(firstEvidence + 0.65 * 2 ** (-1 / 90))
+    ) < 1e-10
+  )
+  const curated = tracks.map((track) =>
+    track.id === 4 ? { ...track, playlistEvidence: 3, tags: [1, 1, 2, 3, 4] } : track
+  )
+  assert.equal(model(declines, new Map(), date, curated).score(4).implicit, 0)
+  assert.equal(model([], new Map(), date, curated).score(4).familiarity, affinity(1.2 + 0.35))
+  assert.equal(
+    model(declines, new Map([[4, { preference: -1, reducedAt: date }]]), date, curated).score(4)
+      .phase,
+    'suppressed',
+    'explicit reduction overrides curation'
+  )
+}
 let scores = new Map(getRecommendationScores().map((score) => [score.songId, score]))
+{
+  db.exec("INSERT INTO song_list (id,name) VALUES (1,'Listening test')")
+  const mark = db.prepare(
+    'INSERT INTO song_list_item (song_list_id,song_id,created_at) VALUES (1,4,?)'
+  )
+  const cutoff = new Date(2026, 10, 14, 0).getTime()
+  const weightAtCutoff = () =>
+    getRecommendationScores(cutoff, true).find((score) => score.songId === 4)
+  const original = weightAtCutoff().weight
+  mark.run(new Date(cutoff + 3600_000).toISOString())
+  assert.equal(weightAtCutoff().weight, original, 'a new membership waits until the next snapshot')
+  db.prepare('UPDATE song_list_item SET created_at = ? WHERE song_id = 4').run(
+    new Date(cutoff - 3600_000).toISOString()
+  )
+  assert.ok(weightAtCutoff().weight > original)
+  assert.equal(weightAtCutoff().reason, 'inPlaylist')
+  db.exec('DELETE FROM song_list_item WHERE song_list_id=1; DELETE FROM song_list WHERE id=1')
+  assert.equal(weightAtCutoff().weight, original)
+}
 assert.ok(
   scores.get(3).factors.variation >= 0.96 && scores.get(3).factors.variation <= 1.04,
   'daily variation stays small and visible'
@@ -234,11 +550,7 @@ assert.ok(
 assert.ok(scores.get(1).weight > scores.get(3).weight, 'repeated listening should outrank unplayed')
 assert.ok(scores.get(3).weight > scores.get(2).weight, 'repeated early skips should lower weight')
 assert.equal(scores.get(2).reason, 'skipped')
-assert.equal(
-  scores.get(7).reason,
-  'skipped',
-  'choosing a song or previous also counts as early skip'
-)
+assert.equal(scores.get(7).skips, 0, 'choosing another song or going back is neutral')
 assert.equal(scores.get(7).engagedPlays, 0, 'quick starts are not engaged listens')
 assert.ok(scores.get(3).weight > 0, 'a track without tags remains eligible')
 assert.ok(scores.get(3).factors.freshness > 0.4, 'the newest import receives a dated boost')
@@ -485,9 +797,9 @@ assert.equal(
   'the button reads current feedback from song'
 )
 assert.equal(
-  getRecommendationScores().find((song) => song.songId === dailySong.songId).weight,
-  0.06,
-  'smart shuffle receives the reduced weight immediately'
+  getRecommendationScores().find((song) => song.songId === dailySong.songId).phase,
+  'suppressed',
+  'smart shuffle receives the reduced phase immediately'
 )
 assert.equal(JSON.stringify(getDailyRecommendationGroups(now)), firstSnapshot)
 setSongPreference(dailySong.songId, dailySong.preference)
@@ -594,7 +906,8 @@ const historyCount = db
   .prepare('SELECT COUNT(*) AS count FROM play_history WHERE song_id = 2')
   .get().count
 const startsCount = db.prepare('SELECT play_times FROM song WHERE id = 2').get().play_times
-const resetAsOf = Date.now()
+// Keep calculations at one clock value and include the feedback writes made in this fixture.
+const resetAsOf = Date.now() + 10_000
 const beforeReset = getRecommendationScores(resetAsOf).find((score) => score.songId === 2)
 setSongPreference(2, -1)
 resetSongRecommendation(2)
@@ -646,6 +959,15 @@ const recommendationRepository = loadTypeScript(
       getRecommendationScores,
       selectRecommendationGroups
     },
+    './songs': {
+      getSongsByIds: (ids) =>
+        ids.flatMap((id) => {
+          const row = db
+            .prepare('SELECT id, artist, album, song_status AS songStatus FROM song WHERE id=?')
+            .get(id)
+          return row ? [row] : []
+        })
+    },
     './songHelpers': {
       songColumns: 'id, preference',
       mapSong: (row) => row,
@@ -662,13 +984,13 @@ assert.ok(
     .items.some((song) => song.songId === 2),
   'reset songs stay removed after reload and pagination'
 )
-// New skips count again, while positive listening continues to accumulate.
+// Single switches remain neutral while positive listening continues to accumulate.
 const afterReset = Date.now() + 1
 insertHistory.run(2, afterReset, 3000, 180000, 'next')
 insertHistory.run(2, afterReset + 1, 170000, 180000, 'ended')
 const relearned = getRecommendationScores(afterReset + 200000).find((score) => score.songId === 2)
 assert.equal(relearned.recentEngagedPlays, 1)
-assert.ok(relearned.skips > 0)
+assert.equal(relearned.skips, 0)
 assert.equal(relearned.recentPlays, beforeReset.recentPlays + 2)
 // Bulk clearing includes songs beyond both the page size and the 100-song cap.
 for (let id = 1000; id < 1105; id++) {
@@ -676,6 +998,9 @@ for (let id = 1000; id < 1105; id++) {
   setSongPreference(id, -1)
 }
 setSongPreference(3, 1)
+for (const hours of [1, 3, 5]) {
+  insertHistoryWithOrigin.run(7, now - hours * 3600_000, 3000, 180_000, 'next', 'recommendation')
+}
 const beforeBulk = getRecommendationScores()
 const expectedCleared = beforeBulk
   .filter((score) => score.preference === -1 || score.reason === 'skipped')
@@ -767,7 +1092,7 @@ for (const candidateCount of [320, 61, 2, 1, 0]) {
       // An existing installation can have an old snapshot for both yesterday and today.
       const yesterdayKey = localDate(new Date(2026, 11, 30))
       db.prepare(
-        "UPDATE recommendation_daily SET groups_json = json_set(groups_json, '$.algorithmVersion', 2) WHERE local_date = ?"
+        "UPDATE recommendation_daily SET groups_json = json_set(groups_json, '$.algorithmVersion', 5) WHERE local_date = ?"
       ).run(yesterdayKey)
       const legacy = db
         .prepare('SELECT groups_json FROM recommendation_daily WHERE local_date = ?')

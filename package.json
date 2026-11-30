@@ -29,6 +29,7 @@
     "prepare:fpcalc": "node scripts/prepare/prepare-fpcalc.mjs",
     "update:ytdlp": "node scripts/maintenance/update-ytdlp.mjs && npm run prepare:ytdlp",
     "prepare:native": "node scripts/prepare/prepare-native-deps.mjs",
+    "test:recommendation-audio": "node scripts/tests/library/test-recommendation-audio.mjs",
     "test:audio-core": "node scripts/tests/audio/test-audio-ffmpeg.mjs && node scripts/tests/audio/test-native-metadata.mjs",
     "test:packaging-deps": "node scripts/tests/system/test-ytdlp-preparation.mjs && node scripts/tests/system/test-windows-runtime.cjs",
     "build:native": "node scripts/build/build-native.mjs",

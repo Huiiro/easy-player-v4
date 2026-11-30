@@ -1,7 +1,7 @@
 import { t } from '../i18n'
 import { logOperation } from '../service/operationLogger'
 import Database from 'better-sqlite3'
-import { schemaV1, schemaV2 } from './schema'
+import { DATABASE_SCHEMA_VERSION, schemaV1, schemaV2, schemaV3 } from './schema'
 import { refreshNewestSongs } from './newestSongs'
 import { getDatabasePath } from '../utils/pathUtils'
 import { searchSchema } from '../search/schema'
@@ -34,6 +34,11 @@ function migrate(db: Database.Database): void {
     if (version < 2) {
       db.exec(schemaV2)
       recordMigration.run(2)
+    }
+    if (version < DATABASE_SCHEMA_VERSION) {
+      db.exec(schemaV3)
+      recordMigration.run(DATABASE_SCHEMA_VERSION)
+      return
     }
   })()
 }

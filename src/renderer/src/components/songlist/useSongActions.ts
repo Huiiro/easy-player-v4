@@ -34,6 +34,7 @@ export function useSongActions(props: SongActionContext, clearSelection: () => v
   const menuElement = ref<HTMLElement | null>(null)
   const menuId = useId()
   const menuPosition = ref({ left: '0px', top: '0px' })
+  const startingRadio = ref(false)
   const playlistDialogOpen = ref(false)
   const playlistSongIds = ref<number[]>([])
   const {
@@ -163,6 +164,19 @@ export function useSongActions(props: SongActionContext, clearSelection: () => v
   const playActiveMenuSong = (): void => {
     if (activeMenuSong.value) void props.playSong(activeMenuSong.value)
     closeMenu()
+  }
+  async function startActiveMenuRadio(): Promise<void> {
+    const seed = activeMenuSong.value
+    closeMenu()
+    if (!seed || seed.songStatus === 0 || startingRadio.value) return
+    startingRadio.value = true
+    try {
+      if (!(await player.startRecommendationRadio(seed))) showError(t('recommendation.radioFailed'))
+    } catch {
+      showError(t('recommendation.radioFailed'))
+    } finally {
+      startingRadio.value = false
+    }
   }
   async function removeActiveMenuSongFromQueue(): Promise<void> {
     const index = activeMenuQueueIndex.value
@@ -404,6 +418,8 @@ export function useSongActions(props: SongActionContext, clearSelection: () => v
     closeMenu,
     addActiveMenuSongToQueue,
     playActiveMenuSong,
+    startingRadio,
+    startActiveMenuRadio,
     removeActiveMenuSongFromQueue,
     setActiveMenuSongPreference,
     copyActiveMenuSongName,

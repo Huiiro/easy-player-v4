@@ -40,7 +40,10 @@ function load(file, mocks = {}, globals = {}, extra = '') {
 }
 
 const db = new Database(':memory:')
-db.exec(load('src/main/database/schema.ts').schemaV1)
+const schema = load('src/main/database/schema.ts')
+db.pragma('foreign_keys = ON')
+db.exec(schema.schemaV1)
+db.exec(schema.schemaV3)
 db.exec(
   "INSERT INTO folder (id, name, full_path, is_root_path, import_time) VALUES (1, 'Music', '/music', 1, '2026-01-01')"
 )
@@ -65,7 +68,9 @@ const history = load('src/main/database/repository/playHistory.ts', {
   './songHelpers': {}
 })
 const events = load('src/main/database/recommendations.ts', {
-  './index': { getDatabase: () => db }
+  './index': { getDatabase: () => db },
+  '../recommendation/catalog': {},
+  '../recommendation/feedback': load('src/main/recommendation/feedback.ts')
 })
 const reads = []
 const library = new Proxy(
@@ -91,6 +96,18 @@ load('src/main/ipc/databaseIpcHandlers.ts', {
   },
   '../i18n': { t: (key) => key },
   '../database/repository': library,
+  '../database': { getDatabase: () => db },
+  '../recommendation/audioLab': {},
+  '../recommendation/profileLab': {
+    getRecommendationProfile: (_db, mode) => {
+      reads.push('getRecommendationProfile')
+      return mode
+    }
+  },
+  '../recommendation/audioStore': {
+    getAudioSimilarTracks: () => ({ status: 'pending', items: [] })
+  },
+  '../recommendation/retrieval': {},
   '../database/recommendations': {
     ...events,
     getRecommendationScores: () => {
@@ -154,7 +171,8 @@ recordSync(finish(generation, firstStart))
 assert.equal(count('play_history'), 1)
 assert.equal(db.prepare('SELECT played_ms FROM play_history').get().played_ms, 30_000)
 await command('getOverviewStats')
-assert.equal(reads.length, 1)
+assert.equal((await command('getRecommendationProfile', { mode: 'daily' })).data, 'daily')
+assert.equal(reads.length, 2)
 
 const disabled = (await command('setStatisticsEnabled', { enabled: false })).data
 assert.equal(disabled.enabled, false)
@@ -169,6 +187,7 @@ const queries = [
   ['getTopPlayedSongs'],
   ['getTopDurationSongs'],
   ['getRecommendationScores'],
+  ['getRecommendationProfile', { mode: 'live' }],
   ['getRecommendations'],
   ['getHomeRecommendations'],
   ['getHomeRecommendationSongs', { group: 'recommended', generatedFor: '' }],
@@ -176,7 +195,8 @@ const queries = [
   ['queryRecentPlayedSongs', {}]
 ]
 for (const [action, params] of queries) assert.equal((await command(action, params)).success, true)
-assert.equal(reads.length, 1, 'disabled queries must not call statistics or recommendation readers')
+assert.equal((await command('getRecommendationProfile')).data, null)
+assert.equal(reads.length, 2, 'disabled queries must not call statistics or recommendation readers')
 assert.equal(count('play_history'), 1, 'turning off preserves existing data')
 assert.equal(
   settings.getAppSetting(shared.STATISTICS_SETTING_KEY).enabled,

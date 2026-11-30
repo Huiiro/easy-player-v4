@@ -286,6 +286,7 @@ const databaseAPI = {
     durationMs: number
     endReason: 'closed'
     startOrigin: 'automatic' | 'manual' | 'search' | 'return' | 'recommendation'
+    context?: { sessionId: string; queueKind: 'ordered' | 'shuffle' | 'recommendation' }
   }) =>
     ipcRenderer.sendSync('database:record-play-event-sync', input) as {
       success: boolean

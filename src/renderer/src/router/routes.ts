@@ -97,6 +97,16 @@ export const constRoutes = [
         component: () => import('@/views/recommend/Index.vue')
       },
       {
+        path: '/recommendation-analysis',
+        name: 'RecommendationAnalysis',
+        meta: { title: '推荐分析', keepAlive: false },
+        component: () => import('@/views/recommendationAnalysis/Index.vue')
+      },
+      {
+        path: '/recommend/audio-lab',
+        redirect: { name: 'RecommendationAnalysis' }
+      },
+      {
         path: '/recommend/playlist/:group/:generatedFor',
         name: 'RecommendationPlaylist',
         meta: { title: '推荐歌单', keepAlive: false },

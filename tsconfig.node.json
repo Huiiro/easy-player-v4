@@ -6,7 +6,8 @@
     "src/preload/**/*",
     "src/shared/**/*.ts",
     "src/renderer/src/types/library.ts",
-    "packages/plugin-sdk/src/**/*.ts"
+    "packages/plugin-sdk/src/**/*.ts",
+    "packages/recommendation-core/src/**/*.ts"
   ],
   "compilerOptions": {
     "composite": true,

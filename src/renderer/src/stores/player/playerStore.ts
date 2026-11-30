@@ -23,7 +23,7 @@ import type {
   TransitionConfig
 } from '@/types/audio'
 import { audioBridge } from '@/services/audioBridge'
-import { selectSmartNext } from './smartShuffle'
+import { selectSmartNext, type ShuffleScore } from './smartShuffle'
 import { useLogStore } from '@/stores/log/logStore'
 import { useUIStore } from '@/stores/ui/uiStore'
 import { useStatisticsStore } from '@/stores/statistics/statisticsStore'
@@ -183,10 +183,7 @@ export const usePlayerStore = defineStore('player', () => {
   const shuffleHistory: number[] = []
   let shuffleHistoryIndex = -1
   const shuffleNavigationRevision = ref(0)
-  const recommendationScores = new Map<
-    number,
-    { weight: number; plays: number; preference: number }
-  >()
+  const recommendationScores = new Map<number, ShuffleScore>()
   let recommendationRevision = 0
   let shuffleReservation: {
     songId: number
@@ -196,6 +193,8 @@ export const usePlayerStore = defineStore('player', () => {
   const unavailableSongIds = new Set<number>()
   let consecutivePlaybackFailures = 0
   let queueRevision = 0
+  let radioStart = 0
+  let radioSession: { seedSongId: number; loading: boolean; exhausted: boolean } | undefined
   let queuePlaybackInProgress = false
   let playbackEpoch = 0
   const stopAfterCurrent = ref(false)
@@ -219,8 +218,10 @@ export const usePlayerStore = defineStore('player', () => {
         playingSince: number | null
         startOrigin: 'automatic' | 'manual' | 'search' | 'return' | 'recommendation'
         statisticsGeneration: string
+        context: { sessionId: string; queueKind: 'ordered' | 'shuffle' | 'recommendation' }
       }
     | undefined
+  let listeningSession: { id: string; lastEndedAt: number; generation: string } | undefined
 
   function beginHistory(
     song: LibrarySong,
@@ -233,13 +234,37 @@ export const usePlayerStore = defineStore('player', () => {
     }
     flushHistory(true, 'selected')
     const now = Date.now()
+    if (
+      !listeningSession ||
+      listeningSession.generation !== statistics.generation ||
+      now - listeningSession.lastEndedAt >= 30 * 60_000
+    ) {
+      listeningSession = {
+        id: globalThis.crypto?.randomUUID?.() ?? `${now}-${song.id}`,
+        lastEndedAt: now,
+        generation: statistics.generation
+      }
+    }
     historySession = {
       songId: song.id,
       eventStartedAt: now,
       totalMs: 0,
       playingSince: now,
       startOrigin,
-      statisticsGeneration: statistics.generation
+      statisticsGeneration: statistics.generation,
+      context: {
+        sessionId: listeningSession.id,
+        queueKind:
+          startOrigin === 'recommendation' ||
+          radioSession ||
+          (startOrigin === 'automatic' &&
+            playMode.value === PlayMode.Random &&
+            !usesNormalShuffle())
+            ? 'recommendation'
+            : playMode.value === PlayMode.Random
+              ? 'shuffle'
+              : 'ordered'
+      }
     }
     void window.api.database.command('savePlayHistory', {
       songId: song.id,
@@ -271,6 +296,7 @@ export const usePlayerStore = defineStore('player', () => {
     pauseHistory()
     if (finalize) {
       const session = historySession
+      if (listeningSession) listeningSession.lastEndedAt = Date.now()
       void window.api.database
         .command('recordPlayEvent', {
           songId: session.songId,
@@ -279,9 +305,13 @@ export const usePlayerStore = defineStore('player', () => {
           durationMs: durationMs.value,
           endReason: reason,
           startOrigin: session.startOrigin,
+          context: session.context,
           statisticsGeneration: session.statisticsGeneration
         })
-        .then(() => loadRecommendationScores())
+        .then(() => {
+          if (playMode.value === PlayMode.Random && !usesNormalShuffle())
+            void loadRecommendationScores()
+        })
       historySession = undefined
     }
   }
@@ -306,11 +336,15 @@ export const usePlayerStore = defineStore('player', () => {
       engagedPlays: number
       recentEngagedPlays: number
       preference: number
+      phase?: ShuffleScore['phase']
+      transitions?: Array<[number, number]>
     }>)
       recommendationScores.set(score.songId, {
         weight: score.weight,
         plays: score.recentEngagedPlays,
-        preference: score.preference
+        preference: score.preference,
+        phase: score.phase,
+        transitions: score.transitions ? new Map(score.transitions) : undefined
       })
     shuffleNavigationRevision.value++
     if (playMode.value === PlayMode.Random && smartShuffleEnabled.value && !ui.extremePlayback) {
@@ -411,7 +445,10 @@ export const usePlayerStore = defineStore('player', () => {
     normalShuffleStartsRound = false
     shuffleReservation = null
     shuffleNavigationRevision.value++
-    if (playMode.value === PlayMode.Random) void syncNextTrack()
+    if (playMode.value === PlayMode.Random) {
+      if (enabled) await loadRecommendationScores()
+      void syncNextTrack()
+    }
   }
 
   function finishHistoryOnUnload(): void {
@@ -429,6 +466,7 @@ export const usePlayerStore = defineStore('player', () => {
       durationMs: durationMs.value,
       endReason: 'closed',
       startOrigin: session.startOrigin,
+      context: session.context,
       statisticsGeneration: session.statisticsGeneration
     })
     historySession = undefined
@@ -512,6 +550,8 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   function setPlayMode(mode: PlayMode): void {
+    radioSession = undefined
+    radioStart++
     playMode.value = mode
     shuffleReservation = null
     shufflePlayedSongIds.clear()
@@ -588,6 +628,7 @@ export const usePlayerStore = defineStore('player', () => {
       return
     }
     queueRevision++
+    radioSession = undefined
     queue.value = nextQueue
     queuePlaylistId.value = playlistId
     currentQueueIndex.value = -1
@@ -770,6 +811,7 @@ export const usePlayerStore = defineStore('player', () => {
     startOrigin: 'manual' | 'search' | 'recommendation' = 'manual'
   ): Promise<boolean> {
     if (queuePlaybackInProgress) return false
+    radioSession = undefined
     setQueue(songs, playlistId)
     const revision = queueRevision
     if (playMode.value === PlayMode.Random && !usesNormalShuffle()) await loadRecommendationScores()
@@ -787,6 +829,88 @@ export const usePlayerStore = defineStore('player', () => {
         : queue.value.findIndex((song) => song.id === songId)
     return index >= 0 ? playQueueItem(index, -1, 'selected', startOrigin) : false
   }
+
+  async function radioBatch(
+    seedSongId: number,
+    recentSongIds: number[],
+    currentSongId: number
+  ): Promise<LibrarySong[] | null> {
+    const response = await window.api.database.command('getRadio', {
+      seedSongId,
+      currentSongId,
+      recentSongIds,
+      limit: 24
+    })
+    if (!response.success) return null
+    return (response.data as { items: Array<{ song: LibrarySong }> }).items.map(({ song }) => song)
+  }
+
+  async function startRecommendationRadio(seed: LibrarySong): Promise<boolean> {
+    if (ui.extremePlayback || queuePlaybackInProgress) return false
+    const request = ++radioStart
+    const revision = queueRevision
+    const epoch = playbackEpoch
+    const generation = statistics.generation
+    const batch = await radioBatch(seed.id, [], seed.id)
+    if (
+      !batch?.length ||
+      request !== radioStart ||
+      revision !== queueRevision ||
+      epoch !== playbackEpoch ||
+      generation !== statistics.generation
+    )
+      return false
+    if (
+      !(await playCollection([seed, ...batch], seed.id, null, 'recommendation')) ||
+      request !== radioStart ||
+      currentQueueSong.value?.id !== seed.id
+    )
+      return false
+    radioSession = { seedSongId: seed.id, loading: false, exhausted: false }
+    void syncNextTrack()
+    void refillRecommendationRadio()
+    return true
+  }
+
+  async function refillRecommendationRadio(): Promise<void> {
+    const session = radioSession
+    if (
+      !session ||
+      session.loading ||
+      session.exhausted ||
+      ui.extremePlayback ||
+      currentQueueIndex.value < 0 ||
+      queue.value.length - currentQueueIndex.value > 4
+    )
+      return
+    const revision = queueRevision
+    const generation = statistics.generation
+    session.loading = true
+    try {
+      const batch = await radioBatch(
+        session.seedSongId,
+        queue.value.slice(-500).map((song) => song.id),
+        currentQueueSong.value?.id ?? session.seedSongId
+      )
+      if (
+        radioSession !== session ||
+        queueRevision !== revision ||
+        batch === null ||
+        generation !== statistics.generation
+      )
+        return
+      const count = queue.value.length
+      addToQueue(batch)
+      session.exhausted = queue.value.length === count
+      if (!session.exhausted) void syncNextTrack()
+    } catch {
+      // The current radio batch stays playable if a refill request fails.
+    } finally {
+      session.loading = false
+    }
+  }
+
+  watch([currentQueueIndex, () => queue.value.length], () => void refillRecommendationRadio())
 
   function moveQueueItem(from: number, to: number): void {
     if (from === to || from < 0 || to < 0 || from >= queue.value.length || to >= queue.value.length)
@@ -838,6 +962,8 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function clearQueue(): Promise<void> {
+    radioSession = undefined
+    radioStart++
     // Finalize listening time before resetting the track duration. Stop also
     // invalidates pending opens and prepared gapless transitions immediately.
     flushHistory(true, 'stopped')
@@ -964,6 +1090,14 @@ export const usePlayerStore = defineStore('player', () => {
   function nextIndex(excluded = new Set<number>()): number {
     const length = queue.value.length
     if (!length || (currentQueueIndex.value < 0 && playMode.value !== PlayMode.Random)) return -1
+    if (radioSession) {
+      for (let index = currentQueueIndex.value + 1; index < length; index++) {
+        const song = queue.value[index]
+        if (song.songStatus !== 0 && !unavailableSongIds.has(song.id) && !excluded.has(index))
+          return index
+      }
+      return -1
+    }
     if (playMode.value === PlayMode.Single) return currentQueueIndex.value
     if (playMode.value === PlayMode.Random) {
       if (usesNormalShuffle()) return nextNormalShuffleIndex(excluded)
@@ -2474,6 +2608,7 @@ export const usePlayerStore = defineStore('player', () => {
     getSongPreference,
     finishHistoryOnUnload,
     addToQueue,
+    startRecommendationRadio,
     setQueue,
     playQueueItem,
     playCollection,

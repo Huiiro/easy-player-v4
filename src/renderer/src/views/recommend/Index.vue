@@ -23,6 +23,11 @@ type Reason =
   | 'activelyChosen'
   | 'recentlyAdded'
   | 'lessRecommended'
+  | 'recoveringRecommendation'
+  | 'similarAudio'
+  | 'coListened'
+  | 'inPlaylist'
+  | 'tagged'
 interface RecommendedSong extends LibrarySong {
   songId: number
   preference: -1 | 0 | 1
@@ -50,6 +55,10 @@ const expandedGroups = ref<Record<Group, boolean>>({
 const totals = ref<Record<Group, number>>({ recommended: 0, discovery: 0, lessRecommended: 0 })
 const generatedFor = ref('')
 const dataThrough = ref('')
+const dailyCursors = ref<Record<'recommended' | 'discovery', number | null>>({
+  recommended: null,
+  discovery: null
+})
 const moreLoading = ref<Record<Group, boolean>>({
   recommended: false,
   discovery: false,
@@ -77,6 +86,7 @@ async function load(): Promise<void> {
         totals: Record<Group, number>
         generatedFor: string
         dataThrough: string
+        cursors?: Record<'recommended' | 'discovery', number | null>
       }
       groups.value = {
         recommended: data.recommended,
@@ -86,6 +96,7 @@ async function load(): Promise<void> {
       totals.value = data.totals
       generatedFor.value = data.generatedFor
       dataThrough.value = data.dataThrough
+      dailyCursors.value = data.cursors ?? { recommended: null, discovery: null }
     } else error(response.error)
   } finally {
     if (revision === loadRevision) loading.value = false
@@ -98,24 +109,35 @@ async function showMore(group: Group): Promise<void> {
   const offset = groups.value[group].length
   moreLoading.value[group] = true
   try {
-    const response = await window.api.database.command('getRecommendationPage', {
-      group,
-      excludeSongIds: groups.value[group].map((song) => song.id),
-      limit: 20
-    })
+    const response =
+      group === 'lessRecommended'
+        ? await window.api.database.command('getRecommendationPage', {
+            group,
+            excludeSongIds: groups.value[group].map((song) => song.id),
+            limit: 20
+          })
+        : await window.api.database.command('getDailyDiscovery', {
+            group,
+            localDate: generatedFor.value,
+            cursor: dailyCursors.value[group] ?? offset,
+            limit: 20
+          })
     if (revision !== loadRevision || offset !== groups.value[group].length) return
     if (response.success) {
       const page = response.data as {
         items: RecommendedSong[]
         total: number
         generatedFor: string
+        nextCursor?: number | null
       }
+      if (!page) return
       if (page.generatedFor !== generatedFor.value) {
         await load()
         return
       }
       groups.value[group].push(...page.items)
       totals.value[group] = page.total
+      if (group !== 'lessRecommended') dailyCursors.value[group] = page.nextCursor ?? null
     } else error(response.error)
   } finally {
     moreLoading.value[group] = false
@@ -129,6 +151,7 @@ async function setPreference(song: RecommendedSong, preference: -1 | 0 | 1): Pro
     return
   }
   song.preference = preference
+  if (preference !== 1) await load()
 }
 
 async function resetRecommendation(song: RecommendedSong): Promise<void> {
@@ -178,16 +201,20 @@ async function clearLessRecommended(): Promise<void> {
 async function playGroup(group: Group, song: RecommendedSong): Promise<void> {
   if (!statistics.enabled) return
   const revision = loadRevision
-  const response = await window.api.database.command('getRecommendationPage', {
-    group,
-    limit: 100
-  })
+  const response =
+    group === 'lessRecommended'
+      ? await window.api.database.command('getRecommendationPage', { group, limit: 100 })
+      : await window.api.database.command('getDailyDiscovery', {
+          group,
+          localDate: generatedFor.value,
+          limit: 100
+        })
   if (!response.success) {
     error(response.error)
     return
   }
   const page = response.data as { items: RecommendedSong[]; generatedFor: string }
-  if (!statistics.enabled || revision !== loadRevision) return
+  if (!page || !statistics.enabled || revision !== loadRevision) return
   if (page.generatedFor !== generatedFor.value) {
     await load()
     return
@@ -227,6 +254,7 @@ watch(
     totals.value = { recommended: 0, discovery: 0, lessRecommended: 0 }
     generatedFor.value = ''
     dataThrough.value = ''
+    dailyCursors.value = { recommended: null, discovery: null }
     loading.value = false
     if (statistics.enabled) void load()
   }
@@ -238,8 +266,8 @@ useVisibleInterval(() => {
 
 <template>
   <main class="custom-scrollbar h-full overflow-y-auto px-7 py-6 text-text">
-    <header class="mb-6 flex items-start justify-between gap-4">
-      <div>
+    <header class="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+      <div class="min-w-0 flex-1 basis-64">
         <h1 class="text-2xl font-semibold">{{ t('recommendation.title') }}</h1>
         <p class="mt-2 max-w-2xl text-sm text-text-l">
           {{ t(statistics.enabled ? 'recommendation.description' : 'settings.statisticsDisabled') }}
@@ -248,13 +276,25 @@ useVisibleInterval(() => {
           {{ t('recommendation.dailySnapshot', { date: dataThrough }) }}
         </p>
       </div>
-      <button
-        class="btn-hover rounded-lg px-3 py-2 text-sm"
-        :disabled="loading || clearingLessRecommended || !statistics.enabled"
-        @click="load"
-      >
-        {{ t('recommendation.refresh') }}
-      </button>
+      <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
+        <RouterLink
+          :to="{ name: 'RecommendationAnalysis' }"
+          class="ep-focusable btn-hover inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm"
+        >
+          <SvgIcon name="common-signal" class-name="size-4 shrink-0" />
+          {{ t('recommendationAudio.title') }}
+        </RouterLink>
+        <button
+          type="button"
+          class="ep-focusable btn-hover inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm disabled:opacity-50"
+          :disabled="loading || clearingLessRecommended || !statistics.enabled"
+          :aria-busy="loading || undefined"
+          @click="load"
+        >
+          <SvgIcon name="common-refresh" class-name="size-4 shrink-0" />
+          {{ t('recommendation.refresh') }}
+        </button>
+      </div>
     </header>
     <section v-for="group in statistics.enabled ? groupOrder : []" :key="group" class="mb-8">
       <div class="mb-3 flex items-center gap-3">

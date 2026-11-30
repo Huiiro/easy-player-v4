@@ -30,6 +30,7 @@ try {
       resolveDir: process.cwd(),
       contents: `
       export * from './scripts/lib/migrate-legacy-library';
+      export { DATABASE_SCHEMA_VERSION } from './src/main/database/schema';
       export * from './src/main/search/searchTokens';
       export * from './src/main/search/searchIndexStore';
       export * from './src/main/utils/pathUtils';
@@ -72,6 +73,10 @@ try {
     db = seed(version)
     const before = snapshot(db)
     assert.equal(h.migrateLegacyLibrary(db), true)
+    assert.equal(
+      db.prepare('SELECT version FROM schema_migration').pluck().get(),
+      h.DATABASE_SCHEMA_VERSION
+    )
     assert.deepEqual(snapshot(db), before, 'User data must be unchanged')
     h.queueOutdatedSearchIndexes(db) // Same startup path that failed before migration.
     assert.equal(h.pendingSearchRows(db).length, 1)

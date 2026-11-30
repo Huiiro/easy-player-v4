@@ -82,7 +82,10 @@ export {
   getHomeRecommendations,
   getHomeRecommendationSongs,
   getRecommendations,
-  getRecommendationPage
+  getRecommendationPage,
+  getDailyDiscovery,
+  getRadio,
+  getSmartQueue
 } from './repository/recommendations'
 export { getOverviewStats } from './repository/statistics'
 

@@ -86,6 +86,16 @@ vm.runInNewContext(
         )
         return helper.exports
       }
+      if (name.endsWith('useScrollPosition'))
+        return {
+          useScrollPosition: () => ({
+            isRestoringScroll: Vue.ref(false),
+            saveScrollPosition() {},
+            scheduleScrollPositionSave() {},
+            clearSavedScrollPosition() {},
+            restoreScrollPosition() {}
+          })
+        }
       if (name.endsWith('songTextSort')) return sortModule.exports
       if (name.endsWith('songListLayout')) {
         const layout = { exports: {} }
@@ -225,7 +235,7 @@ try {
 // Render the actual home card and exercise its title/cover handlers.
 const navigation = []
 const emitted = []
-const homeFile = 'src/renderer/src/views/home/HomeRecommendations.vue'
+const homeFile = 'src/renderer/src/components/home/HomeRecommendations.vue'
 const homeDescriptor = parse(readFileSync(homeFile, 'utf8'), { filename: homeFile }).descriptor
 const home = { exports: {} }
 vm.runInNewContext(

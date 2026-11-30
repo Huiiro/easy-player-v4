@@ -1,4 +1,15 @@
 import { getDatabase } from './index'
+import {
+  buildCatalogModel,
+  readRecommendationCatalog,
+  recommendationDayStart,
+  RECOMMENDATION_VERSION
+} from '../recommendation/catalog'
+import { writeRecommendationFeedback } from '../recommendation/feedback'
+import type {
+  SuppressionPhase,
+  ListeningEvent
+} from '../../../packages/recommendation-core/src'
 
 export type RecommendationReason =
   | 'liked'
@@ -15,6 +26,11 @@ export type RecommendationReason =
   | 'activelyChosen'
   | 'recentlyAdded'
   | 'lessRecommended'
+  | 'recoveringRecommendation'
+  | 'similarAudio'
+  | 'coListened'
+  | 'inPlaylist'
+  | 'tagged'
 
 export interface RecommendationScore {
   songId: number
@@ -51,31 +67,9 @@ export interface RecommendationScore {
     history: number
   }
   reason: RecommendationReason
-}
-
-interface SongSignals {
-  id: number
-  preference: -1 | 0 | 1
-  artist: string | null
-  album: string | null
-  genre: string | null
-  year: number | null
-  playTimes: number
-  duration: number | null
-  songStatus: number
-  isNewest: number
-  createdAt: string | null
-}
-
-interface EventRow {
-  songId: number
-  startedAt: number
-  endedAt: number
-  playedMs: number
-  durationMs: number
-  endReason: string
-  startOrigin: string
-  skipFeedback: number
+  phase?: SuppressionPhase
+  personalization?: number
+  transitions?: Array<[number, number]>
 }
 
 const normalize = (value: string | null): string => value?.trim().toLocaleLowerCase() ?? ''
@@ -117,33 +111,22 @@ const dailyVariation = (songId: number, now: number): number => {
 /** One shared model for the daily recommendation view and live smart shuffle. */
 export function getRecommendationScores(
   asOf = Date.now(),
-  dailySnapshot = false
+  dailySnapshot = false,
+  includeHistory = true
 ): RecommendationScore[] {
   const db = getDatabase()
   const now = asOf
-  const allSongs = db
-    .prepare(
-      'SELECT id, preference, artist, album, genre, year, play_times AS playTimes, duration, song_status AS songStatus, is_newest AS isNewest, created_at AS createdAt FROM song WHERE song_status != 0'
-    )
-    .all() as SongSignals[]
-  const songs = dailySnapshot
-    ? allSongs.filter((song) => {
-        const importedAt = Date.parse((song.createdAt ?? '').replace(' ', 'T'))
-        return !Number.isFinite(importedAt) || importedAt < asOf
-      })
-    : allSongs
+  const catalog = readRecommendationCatalog(db, asOf, dailySnapshot, includeHistory)
+  const { songs, tagsBySong, feedback } = catalog
   if (!songs.length) return []
+  const model = buildCatalogModel(catalog, asOf)
 
   const cutoffDate = new Date(now)
   cutoffDate.setDate(cutoffDate.getDate() - 90)
   const cutoff = dailySnapshot ? cutoffDate.getTime() : now - 90 * 86400_000
-  const events = db
-    .prepare(
-      "SELECT song_id AS songId, started_at AS startedAt, COALESCE(ended_at, started_at + played_ms) AS endedAt, played_ms AS playedMs, COALESCE(duration_ms, 0) AS durationMs, COALESCE(end_reason, 'legacy') AS endReason, start_origin AS startOrigin, skip_feedback AS skipFeedback FROM play_history WHERE started_at >= ? AND started_at < ? AND COALESCE(ended_at, started_at + played_ms) < ?"
-    )
-    .all(cutoff, now, now) as EventRow[]
+  const events = catalog.history.filter((event) => event.startedAt >= cutoff)
   const todayStarts = new Map<number, number>(
-    dailySnapshot
+    dailySnapshot && includeHistory
       ? (
           db
             .prepare(
@@ -160,17 +143,7 @@ export function getRecommendationScores(
     ? localDateKey(datedImports.reduce((latest, timestamp) => Math.max(latest, timestamp), 0))
     : null
   const fallbackNewestId = songs.reduce((latest, song) => Math.max(latest, song.id), 0)
-  const tags = db
-    .prepare('SELECT song_id AS songId, tag_id AS tagId FROM song_tag')
-    .all() as Array<{ songId: number; tagId: number }>
-  const tagsBySong = new Map<number, number[]>()
-  for (const tag of tags) {
-    const list = tagsBySong.get(tag.songId) ?? []
-    list.push(tag.tagId)
-    tagsBySong.set(tag.songId, list)
-  }
-
-  const eventsBySong = new Map<number, EventRow[]>()
+  const eventsBySong = new Map<number, ListeningEvent[]>()
   for (const event of events) {
     const list = eventsBySong.get(event.songId) ?? []
     list.push(event)
@@ -205,7 +178,6 @@ export function getRecommendationScores(
   const base = songs.map((song) => {
     const recent = eventsBySong.get(song.id) ?? []
     let completions = 0
-    let skips = 0
     let listened = 0
     let intent = 0
     let engagedRecent = 0
@@ -218,13 +190,6 @@ export function getRecommendationScores(
       const decay = Math.exp(-ageDays / 90)
       if (duration > 0 ? ratio >= 0.8 : event.endReason === 'ended' && event.playedMs >= 60_000)
         completions += decay
-      if (
-        event.skipFeedback !== 0 &&
-        ['next', 'previous', 'selected'].includes(event.endReason) &&
-        ratio < 0.25 &&
-        event.playedMs < 30_000
-      )
-        skips += decay
       listened += decay * clamp(ratio, 0, 1)
       if (ratio >= 0.35 || event.playedMs >= 60_000) {
         if (event.startOrigin === 'search') intent += decay * 0.8
@@ -240,19 +205,22 @@ export function getRecommendationScores(
       )
         engagedRecent++
     }
-    const preference = song.preference
-    const playTimes = Math.max(0, song.playTimes - (todayStarts.get(song.id) ?? 0))
+    const profile = model.score(song.id, !dailySnapshot)
+    const skips = profile.implicit
+    const storedPreference = feedback.get(song.id)?.preference ?? 0
+    const preference = storedPreference === -1 && profile.phase === 'normal' ? 0 : storedPreference
+    const playTimes = includeHistory
+      ? Math.max(0, song.playTimes - (todayStarts.get(song.id) ?? 0))
+      : 0
     // play_times counts starts. Remove sessions already represented by detailed events.
     const legacyPlays = Math.max(0, playTimes - recent.length)
     const engagedPlays = legacyPlays + engagedRecent
-    // An early skip of a familiar song is weak evidence: it may mean the listener wants variety.
-    const skipReliability = Math.max(0.25, 1 / (1 + engagedPlays / 3))
     const behaviorParts = {
       completion: completions * 1.2,
       listened: listened * 0.45,
       repeat: Math.min(2, Math.max(0, activeDays.size - 1) * 0.8),
       intent: Math.min(2, intent),
-      skips: -skips * 0.85 * skipReliability,
+      skips: -skips * 0.85,
       history: Math.min(1.5, Math.log1p(legacyPlays) * 0.35)
     }
     const evidence = Object.values(behaviorParts).reduce((sum, part) => sum + part, 0)
@@ -281,7 +249,8 @@ export function getRecommendationScores(
       latest,
       engagedPlays,
       recentEngagedPlays: engagedRecent,
-      behaviorParts
+      behaviorParts,
+      profile
     }
   })
 
@@ -296,7 +265,8 @@ export function getRecommendationScores(
       latest,
       engagedPlays,
       recentEngagedPlays,
-      behaviorParts
+      behaviorParts,
+      profile
     }) => {
       const plays = Math.max(playTimes, eventsBySong.get(song.id)?.length ?? 0)
       const artist = normalize(song.artist)
@@ -326,7 +296,6 @@ export function getRecommendationScores(
       const tagBoost = tagMatch * 0.18
       const eraBoost = eraMatch * 0.08
       const lengthBoost = lengthMatch * 0.06
-      const similarity = artistBoost + albumBoost + genreBoost + tagBoost + eraBoost + lengthBoost
       const recentPenalty = latest ? 1 - 0.3 * Math.exp(-(now - latest) / (48 * 3600_000)) : 1
       const exploration = recentEngagedPlays === 0 ? 1.25 : recentEngagedPlays <= 2 ? 1.08 : 1
       const behavior = clamp(evidence, -1.5, 4) * 0.5
@@ -339,24 +308,21 @@ export function getRecommendationScores(
       const freshness = isNewest ? 0.45 * Math.exp(-importAgeDays(song.createdAt, now) / 21) : 0
       const variation = dailyVariation(song.id, now)
       const weight =
-        preference === -1
-          ? 0.06
-          : clamp(
-              (1 + behavior + similarity + feedback + freshness) *
-                exploration *
-                recentPenalty *
-                variation,
-              0.1,
-              6
-            )
+        profile.phase === 'suppressed'
+          ? 0.02
+          : clamp(Math.exp((profile.rank + 0.05 * freshness) / 0.25) * variation, 0.02, 6)
       let reason: RecommendationReason = 'unheard'
-      if (preference === -1) reason = 'lessRecommended'
+      if (profile.phase === 'recovering') reason = 'recoveringRecommendation'
+      else if (profile.phase === 'suppressed')
+        reason = profile.explicit >= 0.5 ? 'lessRecommended' : 'skipped'
       else if (preference === 1) reason = 'liked'
-      else if (skips >= 1.5 && skips > completions + Math.log1p(engagedPlays) * 0.8)
-        reason = 'skipped'
       else if (completions >= 2) reason = 'replayed'
       else if (completions >= 0.8) reason = 'finished'
       else if (behaviorParts.intent >= 0.6) reason = 'activelyChosen'
+      else if ((catalog.playlistEvidenceBySong.get(song.id) ?? 0) >= 1) reason = 'inPlaylist'
+      else if (tagsBySong.get(song.id)?.length) reason = 'tagged'
+      else if (profile.related >= 0.08) reason = 'coListened'
+      else if (profile.audio >= 0.73 && profile.personalization >= 0.04) reason = 'similarAudio'
       else if (freshness >= 0.1) reason = 'recentlyAdded'
       else if (tagBoost >= 0.02) reason = 'similarTag'
       else if (albumBoost >= 0.03) reason = 'similarAlbum'
@@ -390,7 +356,12 @@ export function getRecommendationScores(
           variation
         },
         behaviorParts,
-        reason
+        reason,
+        phase: profile.phase,
+        personalization: profile.personalization,
+        ...(!dailySnapshot && model.transitions.has(song.id)
+          ? { transitions: [...model.transitions.get(song.id)!] }
+          : {})
       }
     }
   )
@@ -448,8 +419,6 @@ function mixDiscovery(items: RecommendationScore[], limit: number): Recommendati
   return result
 }
 
-const DAILY_ALGORITHM_VERSION = 3
-
 function rotateDailyDiscovery(
   candidates: RecommendationScore[],
   limit: number,
@@ -476,7 +445,9 @@ export function selectRecommendationGroups(
   discovery: RecommendationScore[]
   lessRecommended: RecommendationScore[]
 } {
-  const eligible = scores.filter((score) => score.preference !== -1)
+  const eligible = scores.filter((score) =>
+    score.phase ? score.phase === 'normal' : score.preference !== -1
+  )
   const favorites = eligible.filter(
     (score) =>
       score.reason !== 'skipped' &&
@@ -518,20 +489,49 @@ export function selectRecommendationGroups(
     else break
   }
   const favoriteIds = new Set(recommended.map((score) => score.songId))
+  const novel = diversifyByArtist(
+    eligible
+      .filter((score) => score.plays === 0 && (score.personalization ?? 0) >= 0.08)
+      .filter((score) => !favoriteIds.has(score.songId))
+      .sort((a, b) => b.weight - a.weight),
+    Math.min(limit - recommended.length, Math.floor(limit * 0.2))
+  )
+  for (const item of novel) {
+    recommended.push(item)
+    favoriteIds.add(item.songId)
+  }
   const discoveryCandidates = eligible.filter(
     (score) =>
       score.engagedPlays <= 2 && score.reason !== 'skipped' && !favoriteIds.has(score.songId)
   )
+  const discovery = discoveryHistory
+    ? rotateDailyDiscovery(discoveryCandidates, limit, discoveryHistory)
+    : mixDiscovery(discoveryCandidates, limit)
+  const recovering = scores
+    .filter((score) => score.phase === 'recovering')
+    .filter((score) => !discoveryHistory?.some((day) => day.has(score.songId)))
+    .sort((a, b) => b.weight - a.weight)
+  for (
+    let index = 0;
+    index < Math.min(recovering.length, Math.floor(discovery.length / 20));
+    index++
+  ) {
+    discovery[(index + 1) * 20 - 1] = recovering[index]
+  }
   return {
     recommended,
-    discovery: discoveryHistory
-      ? rotateDailyDiscovery(discoveryCandidates, limit, discoveryHistory)
-      : mixDiscovery(discoveryCandidates, limit),
+    discovery,
     lessRecommended: scores
-      .filter((score) => score.preference === -1 || score.reason === 'skipped')
+      .filter(isReduced)
       .sort((a, b) => a.weight - b.weight)
       .slice(0, limit)
   }
+}
+
+function isReduced(score: RecommendationScore): boolean {
+  return score.phase
+    ? score.phase !== 'normal'
+    : score.preference === -1 || score.reason === 'skipped'
 }
 
 export function getDailyRecommendationGroups(at = Date.now()): {
@@ -542,7 +542,7 @@ export function getDailyRecommendationGroups(at = Date.now()): {
   lessRecommended: RecommendationScore[]
 } {
   const date = new Date(at)
-  const cutoffAt = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  const cutoffAt = recommendationDayStart(at)
   const generatedFor = localDateKey(cutoffAt)
   const dataThrough = localDateKey(cutoffAt - 1)
   const db = getDatabase()
@@ -561,7 +561,7 @@ export function getDailyRecommendationGroups(at = Date.now()): {
         typeof selectRecommendationGroups
       > & { algorithmVersion?: number }
       if (
-        groups.algorithmVersion === DAILY_ALGORITHM_VERSION &&
+        groups.algorithmVersion === RECOMMENDATION_VERSION &&
         Array.isArray(groups.recommended) &&
         Array.isArray(groups.discovery) &&
         Array.isArray(groups.lessRecommended)
@@ -596,7 +596,7 @@ export function getDailyRecommendationGroups(at = Date.now()): {
   ).run(
     generatedFor,
     cutoffAt,
-    JSON.stringify({ ...groups, algorithmVersion: DAILY_ALGORITHM_VERSION }),
+    JSON.stringify({ ...groups, algorithmVersion: RECOMMENDATION_VERSION }),
     at
   )
   return { generatedFor, dataThrough, ...groups }
@@ -657,6 +657,7 @@ export function recordPlayEvent(input: {
   durationMs: number
   endReason: 'ended' | 'next' | 'previous' | 'selected' | 'stopped' | 'closed'
   startOrigin?: 'automatic' | 'manual' | 'search' | 'return' | 'recommendation'
+  context?: { sessionId: string; queueKind: 'ordered' | 'shuffle' | 'recommendation' }
 }): void {
   if (!Number.isInteger(input.songId) || input.songId <= 0) return
   if (!Number.isFinite(input.playedMs) || input.playedMs < 1000) return
@@ -680,22 +681,53 @@ export function recordPlayEvent(input: {
          WHERE id = (
            SELECT id FROM play_history WHERE song_id = ? AND started_at = ?
            ORDER BY id DESC LIMIT 1
-         )`
+         ) RETURNING id`
       )
-      .run(playedMs, durationMs, input.endReason, origin, endedAt, input.songId, input.startedAt)
-    if (updated.changes) return
+      .get(
+        playedMs,
+        durationMs,
+        input.endReason,
+        origin,
+        endedAt,
+        input.songId,
+        input.startedAt
+      ) as { id: number } | undefined
     // A close event can arrive before the asynchronous start IPC; the start writer
     // checks for this row and will not create a second one.
-    db.prepare(
-      'INSERT INTO play_history (song_id, started_at, played_ms, duration_ms, end_reason, start_origin, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(input.songId, input.startedAt, playedMs, durationMs, input.endReason, origin, endedAt)
+    const id =
+      updated?.id ??
+      db
+        .prepare(
+          'INSERT INTO play_history (song_id, started_at, played_ms, duration_ms, end_reason, start_origin, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        )
+        .run(input.songId, input.startedAt, playedMs, durationMs, input.endReason, origin, endedAt)
+        .lastInsertRowid
+    const context = input.context
+    if (
+      context &&
+      typeof context.sessionId === 'string' &&
+      context.sessionId.length > 0 &&
+      context.sessionId.length <= 80 &&
+      ['ordered', 'shuffle', 'recommendation'].includes(context.queueKind)
+    ) {
+      db.prepare(
+        `INSERT INTO recommendation_play_context (play_id, session_id, queue_kind)
+        VALUES (?, ?, ?) ON CONFLICT(play_id) DO NOTHING`
+      ).run(id, context.sessionId, context.queueKind)
+    }
   })()
 }
 
 export function setSongPreference(songId: number, preference: -1 | 0 | 1): void {
   if (!Number.isInteger(songId) || songId <= 0) return
   if (preference !== -1 && preference !== 0 && preference !== 1) return
-  getDatabase().prepare('UPDATE song SET preference = ? WHERE id = ?').run(preference, songId)
+  const db = getDatabase()
+  db.transaction(() => {
+    const { changes } = db
+      .prepare('UPDATE song SET preference = ? WHERE id = ?')
+      .run(preference, songId)
+    if (changes) writeRecommendationFeedback(db, songId, Date.now(), preference)
+  })()
 }
 
 export function setSongsPreference(songIds: number[], preference: -1 | 0 | 1): number[] {
@@ -711,9 +743,11 @@ export function setSongsPreference(songIds: number[], preference: -1 | 0 | 1): n
   return db.transaction(() => {
     const exists = db.prepare('SELECT id FROM song WHERE id = ?')
     const update = db.prepare('UPDATE song SET preference = ? WHERE id = ?')
+    const at = Date.now()
     for (const id of ids) {
       if (!exists.get(id)) throw new Error('Song not found')
       update.run(preference, id)
+      writeRecommendationFeedback(db, id, at, preference)
     }
     return ids
   })()
@@ -736,6 +770,7 @@ function resetSongRecommendations(songIds: number[]): void {
       if (!exists.get(songId)) throw new Error('Song not found')
       update.run(songId)
       clearSkips.run(songId, at, at)
+      writeRecommendationFeedback(db, songId, at, null)
     }
   })()
 }
@@ -749,7 +784,7 @@ export function clearLessRecommended(): number[] {
   return getDatabase().transaction(() => {
     // Use the full score set rather than the paginated (and capped) UI lists.
     const songIds = getRecommendationScores()
-      .filter((score) => score.preference === -1 || score.reason === 'skipped')
+      .filter(isReduced)
       .map((score) => score.songId)
     resetSongRecommendations(songIds)
     return songIds

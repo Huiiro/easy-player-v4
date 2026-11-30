@@ -50,6 +50,8 @@ const {
   closeMenu,
   addActiveMenuSongToQueue,
   playActiveMenuSong,
+  startingRadio,
+  startActiveMenuRadio,
   removeActiveMenuSongFromQueue,
   setActiveMenuSongPreference,
   copyActiveMenuSongName,
@@ -189,6 +191,14 @@ defineExpose({
       <button class="menu-item" @click="playActiveMenuSong">
         <SvgIcon name="play-play" class-name="size-4" />
         {{ t('songList.play') }}
+      </button>
+      <button
+        class="menu-item"
+        :disabled="startingRadio || activeMenuSong.songStatus === 0"
+        @click="startActiveMenuRadio"
+      >
+        <SvgIcon name="common-headphone" class-name="size-4" />
+        {{ t('recommendation.startRadio') }}
       </button>
       <button class="menu-item" @click="addActiveMenuSongToQueue">
         <SvgIcon name="common-plus" class-name="size-4" />

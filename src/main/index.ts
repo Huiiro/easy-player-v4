@@ -28,6 +28,7 @@ import { AudioEngineManager } from './audioEngine'
 import { registerIpcHandlers } from './ipc/audioIpcHandlers'
 import { closeDatabase, initDatabase } from './database'
 import { startSearchIndexService } from './search/searchIndexService'
+import { startAudioFeatureService } from './recommendation/audioFeatureService'
 import { registerDatabaseIpcHandlers } from './ipc/databaseIpcHandlers'
 import { getAppSetting, getSong, migrateSourceSecrets, setAppSetting } from './database/repository'
 import {
@@ -82,7 +83,9 @@ import {
   getDockIconPath,
   getPreloadPath,
   getRendererPath,
-  getLyricTimelinePath
+  getLyricTimelinePath,
+  getBundledFfmpegPath,
+  getRecommendationAudioWorkerPath
 } from './utils/pathUtils'
 import { createTaskbarPlaybackControls } from './service/taskbarPlaybackService'
 import { createThumbnailPlaybackControls } from './service/thumbnailPlaybackService'
@@ -128,6 +131,7 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null
 let searchIndexService: ReturnType<typeof startSearchIndexService> | undefined
+let audioFeatureService: ReturnType<typeof startAudioFeatureService> | undefined
 let normalRouteHash = ''
 let miniWindow: BrowserWindow | null = null
 let desktopLyricsWindow: BrowserWindow | null = null
@@ -254,6 +258,9 @@ async function quitApplication(): Promise<void> {
   // Explicit app.exit bypasses will-quit. Stop DB users before async native cleanup
   // can yield to a pending search worker result or a library watcher callback.
   searchIndexService?.stop()
+  const audioFeatureCleanup = audioFeatureService?.stop().catch((reason) => {
+    Logger.warn('[Recommendations] Audio feature cleanup failed', reason)
+  })
   stopLibraryAutoImport()
   stopDuplicateScans()
   shutdownPlugins()
@@ -269,6 +276,7 @@ async function quitApplication(): Promise<void> {
   taskbarCover.dispose()
   systemMediaCommands.dispose()
   await Promise.all([
+    audioFeatureCleanup,
     systemMedia.dispose().catch((reason) => Logger.warn('[SMTC] Cleanup failed', reason)),
     audioEngine?.shutdown().catch((reason) => Logger.warn('[Audio] Cleanup failed', reason))
   ])
@@ -1037,7 +1045,11 @@ app.whenReady().then(() =>
       await migrateSourceSecrets().catch(() => {
         Logger.warn('[Remote source] could not encrypt legacy credentials')
       })
-      registerDatabaseIpcHandlers(() => mainWindow?.webContents)
+      registerDatabaseIpcHandlers(
+        () => mainWindow?.webContents,
+        (songId) => audioFeatureService?.request(songId),
+        (songId) => audioFeatureService?.rescanTempo(songId)
+      )
       registerScanIpcHandlers()
       registerDuplicateFileIpcHandlers()
       await initializePluginProxy()
@@ -1498,11 +1510,20 @@ app.whenReady().then(() =>
 
       // Initialize audio engine after window is created
       audioEngine = new AudioEngineManager()
+      audioFeatureService = startAudioFeatureService(libraryDatabase, {
+        ffmpegPath: getBundledFfmpegPath(app.isPackaged),
+        workerPath: getRecommendationAudioWorkerPath(),
+        onError: (reason) => Logger.warn('[Recommendations] Audio indexing failed', reason),
+        log: (level, message, details) => Logger[level](`[Recommendations] ${message}`, details)
+      })
       if (mainWindow && audioEngine.loaded) {
         flushPlaybackCheckpoint = registerIpcHandlers(
           audioEngine,
           () => mainWindow,
-          systemMedia.updatePlayback
+          (state) => {
+            audioFeatureService?.setPlaybackActive(state === 'loading' || state === 'playing')
+            systemMedia.updatePlayback(state)
+          }
         )
         Logger.debug('[Main] audio IPC handlers registered')
       } else if (mainWindow) {

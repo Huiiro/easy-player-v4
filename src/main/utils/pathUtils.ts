@@ -136,6 +136,10 @@ export function getSearchWorkerPath(): string {
   return getMainPath('searchWorker.js')
 }
 
+export function getRecommendationAudioWorkerPath(): string {
+  return getMainPath('recommendationAudioWorker.js')
+}
+
 export function getNativeAddonPath(isPackaged: boolean): string {
   return isPackaged
     ? path.join(process.resourcesPath, 'native', 'easy_player_native.node')
@@ -181,7 +185,10 @@ export function getStemPythonPath(): string {
 }
 
 export function getStemFfmpegPath(isPackaged: boolean): string {
-  if (process.env.EASY_PLAYER_STEM_FFMPEG) return process.env.EASY_PLAYER_STEM_FFMPEG
+  return process.env.EASY_PLAYER_STEM_FFMPEG || getBundledFfmpegPath(isPackaged)
+}
+
+export function getBundledFfmpegPath(isPackaged: boolean): string {
   const executable = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
   const prepared = getProjectPath('build', 'native-addon', executable)
   if (!isPackaged && fs.existsSync(prepared)) return prepared
