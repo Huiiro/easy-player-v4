@@ -4,6 +4,19 @@
 
 This document lists features, improvements, and fixes in descending version order.
 
+## v3.5.0
+
+- Rebuilt the recommendation core around long-term, short-term, and session profiles derived from listening, likes, playlists, and tags. Unified scoring for daily recommendations and smart shuffle, with improved handling of repeats, quick skips, and negative feedback.
+- Added a recommendation analysis page with audio matching evidence, similar tracks, and taste profiles, including auditions, pinned comparisons, and live-ranking or daily-recommendation views.
+- Added local audio feature analysis for rhythm, timbre, harmony, loudness, and dynamics. Inspect BPM, confidence, and alternate tempos, correct half/double-time readings, or rerun detection. Background analysis pauses during playback.
+- Added similar-track radio that starts from a seed song and selects subsequent tracks using content similarity, listening preferences, and the current track.
+- Reworked the audio engine and DSP pipeline, improving processing order, signal-path and output-status displays, adding live EQ spectrum and output clip-guard status, and refining stream-end and device-failure handling.
+- Added local audio processing profiles with save, apply, and delete actions for DSP parameters and order, playback speed, resampling, DoP, and transitions, plus audio-setting reset and engine restart controls.
+- Reworked tag management, single-track and batch editing, and tag displays in song lists and the player. Multi-tag filtering now matches any selected tag, with improved ordering and keyboard controls.
+- Improved song-table information columns and display settings. Added an option to queue and immediately play dropped audio files.
+- Fixed labels distinguishing smart shuffle from regular shuffle, improved safeguards that stop automatic skipping after repeated playback failures, and refined player, menu, and related layouts.
+- Fixed Windows taskbar window previews and thumbnail playback button updates, improving cleanup during window replacement and shutdown and native module package validation.
+
 ## v3.4.4
 
 - Unified lyric format detection between the main process and player, improving recognition of LRC, ELRC, YRC, KRC, TTML, and plain text.
