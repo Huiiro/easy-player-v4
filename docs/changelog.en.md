@@ -4,6 +4,16 @@
 
 This document lists features, improvements, and fixes in descending version order.
 
+## v3.5.1
+
+- Added Wired Frosted Glass and Amber Vinyl player backgrounds. Wired Frosted Glass provides brightness, frost, emboss, wire, disturbance, and speed controls; both backgrounds support reduced motion and GPU-unavailable fallbacks.
+- Improved Stage background scenery, cameras, and occlusion rendering, reducing repeated calculations and refining background transitions and resource cleanup.
+- Improved lyric scrolling and word-timed animation by reducing redundant style updates and scroll layout work. Animations stop while the page is hidden and realign when it becomes visible again.
+- Refined Auto Mix bass handoff timing and correction strength to retain more of the full-band fade envelope, and avoided trimming fading outros prematurely before vocal analysis.
+- Improved the optional vocal-separation component with on-demand tail analysis, sample-aligned reuse of vocal estimates covering the transition region, and cache hits that skip model loading.
+- Added developer tools for Auto Mix evaluation and A/B listening, comparing transition candidates, native-engine rendering, fixed entry timing, and optional vocal separation, with waveform, spectrum, and transition measurements.
+- Fixed an out-of-bounds read in transition preview rendering with a single frame and one gain point, added native regression coverage, and improved developer-tool type and static checks.
+
 ## v3.5.0
 
 - Rebuilt the recommendation core around long-term, short-term, and session profiles derived from listening, likes, playlists, and tags. Unified scoring for daily recommendations and smart shuffle, with improved handling of repeats, quick skips, and negative feedback.

@@ -17,7 +17,7 @@ inline void render_transition(float* outgoing, const float* incoming, int frames
     std::vector<float> out_bass(channels), in_bass(channels);
     const auto last_point = envelope.size() - 1;
     for (int frame = 0; frame < frames; ++frame) {
-        const double position = frames > 1 ? static_cast<double>(frame) * last_point / (frames - 1) : 1.0;
+        const double position = frames > 1 ? static_cast<double>(frame) * last_point / (frames - 1) : 0.0;
         const auto point = static_cast<std::size_t>(position);
         const auto next = point < last_point ? point + 1 : point;
         const auto fraction = static_cast<float>(position - point);

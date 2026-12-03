@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/explicit-function-return-type -- Browser JavaScript helper. */
 const plotInset = { left: 46, right: 12, top: 8, bottom: 23 }
 const spectrumStops = [
   [11, 16, 25],
@@ -126,6 +127,7 @@ function paintSpectrum(canvas, signal, image, markers) {
   axisAndMarkers(plot, signal.seconds, markers)
 }
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Used by the next classic browser script.
 class PreviewCharts {
   constructor(section, audio) {
     this.section = section

@@ -1,3 +1,5 @@
+/* eslint-disable @typescript-eslint/explicit-function-return-type -- Browser JavaScript entry point. */
+/* global PreviewCharts: readonly */
 const find = (selector) => document.querySelector(selector)
 const setup = find('#setup')
 const dropArea = find('#drop-area')
@@ -284,7 +286,7 @@ function showResults(evaluation) {
   baselineIndex = report.candidates.findIndex((candidate) => candidate.strategy === 'gapless')
   const score = (value) => (value ? `${Math.round(value.score * 100)} / 100` : '暂无数据')
   find('#compatibility').textContent =
-    `整曲兼容性 ${score(report.trackCompatibility)}　·　过渡段兼容性 ${score(report.boundaryCompatibility)}`
+    `整曲兼容性 ${score(report.trackCompatibility)} · 过渡段兼容性 ${score(report.boundaryCompatibility)}`
   const { reason, improvedRisks } = report.decision
   const reasonText = {
     'only-candidate': '当前条件只生成了原样接续。',

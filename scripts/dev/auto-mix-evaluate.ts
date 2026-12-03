@@ -84,7 +84,10 @@ async function duration(file: string, ffprobe: string): Promise<number> {
   throw new Error(`Cannot determine audio duration for ${file}`)
 }
 
-async function readPriors(library: string | undefined, files: string[]) {
+async function readPriors(
+  library: string | undefined,
+  files: string[]
+): Promise<Array<{ features: DspAudioFeatures | null; override: number | null }>> {
   if (!library) return files.map(() => ({ features: null, override: null }))
   const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(resolve(library), { readOnly: true })

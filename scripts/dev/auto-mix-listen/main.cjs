@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/explicit-function-return-type -- Electron CommonJS development tool. */
 const { app, BrowserWindow, ipcMain, shell } = require('electron')
 const { execFile } = require('node:child_process')
 const { readFile, stat } = require('node:fs/promises')

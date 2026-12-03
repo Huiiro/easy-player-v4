@@ -912,6 +912,20 @@ int main(int argc, char** argv) {
         if (argc == 3 && std::string(argv[1]) == "--request-original-stems-fixed") { preview_original(argv[2], true, true); return 0; }
         if (argc == 4 && std::string(argv[1]) == "--stem-request") { stem_request_file(argv[2], argv[3]); return 0; }
         if (argc >= 2) { real_playlist_regression(argv[1], argc >= 3 ? argv[2] : nullptr, argc >= 4 ? argv[3] : nullptr); return 0; }
+        // Single-frame previews and constant envelopes must never read past
+        // the gain array, and must retain the first envelope point.
+        for (const int frames : {1, 2, 8}) {
+            std::vector<float> outgoing(frames, 0.25f), incoming(frames, 0.75f);
+            auto_mix::render_transition(outgoing.data(), incoming.data(), frames, 1, 44100,
+                {{1.0f, 0.0f, 1.0f, 1.0f}});
+            for (float sample : outgoing) CHECK(std::abs(sample - 0.25f) < 1e-6f);
+        }
+        {
+            float outgoing = 0.25f, incoming = 0.75f;
+            auto_mix::render_transition(&outgoing, &incoming, 1, 1, 44100,
+                {{1.0f, 0.0f, 1.0f, 1.0f}, {0.0f, 1.0f, 1.0f, 1.0f}});
+            CHECK(std::abs(outgoing - 0.25f) < 1e-6f);
+        }
         playback_speed_mix_regression();
         background_plan_and_cache_regression();
         vocal_protection_regression();
