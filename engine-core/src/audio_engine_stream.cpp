@@ -109,6 +109,8 @@ void AudioEngine::decoder_thread_func() {
                     }
                     if (next_frames == decoded) {
                         if (!crossfade_started_logged_) {
+                            crossfade_render_start_frame_ = position;
+                            crossfade_render_used_vocals_ = false;
                             LOG_DEBUG("Crossfade started: source=" + decoder_.track_info().file_path +
                                 ", next=" + next_decoder_.track_info().file_path +
                                 ", mode=" + (auto_fade ? "auto" : "fixed") +
@@ -120,6 +122,7 @@ void AudioEngine::decoder_thread_func() {
                         const int64_t fade_offset = fade_frames - remaining;
                         if (auto_fade && auto_mix_out_vocals_.size() == static_cast<size_t>(fade_frames) * channels &&
                             auto_mix_in_vocals_.size() == auto_mix_out_vocals_.size()) {
+                            crossfade_render_used_vocals_ = true;
                             auto_mix_vocal_mixer_.process(buffer.data(), transition_work_buffer_.data(),
                                 auto_mix_out_vocals_.data() + fade_offset * channels,
                                 auto_mix_in_vocals_.data() + fade_offset * channels,

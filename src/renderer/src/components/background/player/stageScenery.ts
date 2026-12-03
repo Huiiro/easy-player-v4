@@ -217,46 +217,43 @@ export function drawStage(
   ctx: Context,
   project: Project,
   eye: WorldPoint,
-  cheer?: CheerPalette,
-  wash = 0
+  cheer: CheerPalette
 ): void {
-  const shade = cheer?.shade ?? ((color: string): string => color)
+  const { shade } = cheer
   // Downstage deck and the two connected pieces of the runway share a floor height.
   solid(ctx, project, eye, deck, shade('#242b30'), shade('#181e22'), shade('#14191d'))
   solid(ctx, project, eye, runway, shade('#22292c'), shade('#171c20'), shade('#12191d'))
   solid(ctx, project, eye, thrust, shade('#22292c'), shade('#181e20'), shade('#13191e'))
-  if (cheer) {
-    const deckTop = projectFace(
-      [
-        [-53, stageDeckHeight, 5],
-        [53, stageDeckHeight, 5],
-        [53, stageDeckHeight, 31],
-        [-53, stageDeckHeight, 31]
-      ],
-      project
+  const deckTop = projectFace(
+    [
+      [-53, stageDeckHeight, 5],
+      [53, stageDeckHeight, 5],
+      [53, stageDeckHeight, 31],
+      [-53, stageDeckHeight, 31]
+    ],
+    project
+  )
+  const center = project([0, stageDeckHeight, 15.2])
+  if (center && deckTop.length >= 3) {
+    const xs = deckTop.map(({ x }) => x)
+    const ys = deckTop.map(({ y }) => y)
+    ctx.save()
+    ctx.beginPath()
+    ctx.moveTo(deckTop[0].x, deckTop[0].y)
+    for (const point of deckTop.slice(1)) ctx.lineTo(point.x, point.y)
+    ctx.closePath()
+    ctx.clip()
+    ctx.globalCompositeOperation = 'screen'
+    glow(
+      ctx,
+      center.x,
+      center.y,
+      Math.max(3, 0.56 * (Math.max(...xs) - Math.min(...xs))),
+      Math.max(3, 0.66 * (Math.max(...ys) - Math.min(...ys))),
+      cheer.fixtures[1],
+      0.66
     )
-    const center = project([0, stageDeckHeight, 15.2])
-    if (center && deckTop.length >= 3) {
-      const xs = deckTop.map(({ x }) => x)
-      const ys = deckTop.map(({ y }) => y)
-      ctx.save()
-      ctx.beginPath()
-      ctx.moveTo(deckTop[0].x, deckTop[0].y)
-      for (const point of deckTop.slice(1)) ctx.lineTo(point.x, point.y)
-      ctx.closePath()
-      ctx.clip()
-      ctx.globalCompositeOperation = 'screen'
-      glow(
-        ctx,
-        center.x,
-        center.y,
-        Math.max(3, 0.56 * (Math.max(...xs) - Math.min(...xs))),
-        Math.max(3, 0.66 * (Math.max(...ys) - Math.min(...ys))),
-        cheer.fixtures[1],
-        0.58 + wash * 0.22
-      )
-      ctx.restore()
-    }
+    ctx.restore()
   }
   const trim = stageDeckHeight + 0.01
   ctx.beginPath()
@@ -268,7 +265,7 @@ export function drawStage(
     segment(ctx, project, [x, trim, 5], [side * 53, trim, 5])
   }
   segment(ctx, project, [-10, trim, -46], [10, trim, -46])
-  ctx.strokeStyle = cheer ? `rgb(${cheer.core} / 0.54)` : '#4e5657'
+  ctx.strokeStyle = `rgb(${cheer.core} / 0.54)`
   ctx.lineWidth = 1
   ctx.stroke()
 }

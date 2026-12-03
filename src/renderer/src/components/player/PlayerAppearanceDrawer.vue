@@ -13,6 +13,7 @@ import { PLAYER_LYRIC_POSITION } from '@/utils/lyricsDisplay'
 import { useAppearanceFontOptions } from './useAppearanceFontOptions'
 import PlayerAppearanceSlider from './PlayerAppearanceSlider.vue'
 import PlayerCheerSettings from './PlayerCheerSettings.vue'
+import PlayerFrostedGlassSettings from './PlayerFrostedGlassSettings.vue'
 import PlayerLyricsColorSettings from './PlayerLyricsColorSettings.vue'
 import SvgIcon from '@/components/svg/SvgIcon.vue'
 
@@ -133,6 +134,17 @@ const playerCoverStyle = computed<PlayerCoverStyle>({
           </button>
           <button
             type="button"
+            class="theme-option mesh-background-preview"
+            :class="{ selected: playerBackground === PlayerBgType.MESH }"
+            :aria-checked="playerBackground === PlayerBgType.MESH"
+            role="radio"
+            @click="playerBackground = PlayerBgType.MESH"
+          >
+            <span class="preview-window"><i /><b /></span>
+            <span>{{ t('settings.playerBackgroundMesh') }}</span>
+          </button>
+          <button
+            type="button"
             class="theme-option ambient-background-preview"
             :class="{ selected: playerBackground === PlayerBgType.AMBIENT }"
             :aria-checked="playerBackground === PlayerBgType.AMBIENT"
@@ -144,25 +156,14 @@ const playerCoverStyle = computed<PlayerCoverStyle>({
           </button>
           <button
             type="button"
-            class="theme-option liquid-background-preview"
-            :class="{ selected: playerBackground === PlayerBgType.LIQUID }"
-            :aria-checked="playerBackground === PlayerBgType.LIQUID"
+            class="theme-option frosted-glass-background-preview"
+            :class="{ selected: playerBackground === PlayerBgType.FROSTED_GLASS }"
+            :aria-checked="playerBackground === PlayerBgType.FROSTED_GLASS"
             role="radio"
-            @click="playerBackground = PlayerBgType.LIQUID"
+            @click="playerBackground = PlayerBgType.FROSTED_GLASS"
           >
-            <span class="preview-window"><i /><b /><em /></span>
-            <span>{{ t('settings.playerBackgroundLiquid') }}</span>
-          </button>
-          <button
-            type="button"
-            class="theme-option mesh-background-preview"
-            :class="{ selected: playerBackground === PlayerBgType.MESH }"
-            :aria-checked="playerBackground === PlayerBgType.MESH"
-            role="radio"
-            @click="playerBackground = PlayerBgType.MESH"
-          >
-            <span class="preview-window"><i /><b /></span>
-            <span>{{ t('settings.playerBackgroundMesh') }}</span>
+            <span class="preview-window" aria-hidden="true" />
+            <span>{{ t('settings.playerBackgroundFrostedGlass') }}</span>
           </button>
           <button
             type="button"
@@ -190,8 +191,31 @@ const playerCoverStyle = computed<PlayerCoverStyle>({
             <span class="preview-window" aria-hidden="true" />
             <span>{{ t('settings.playerBackgroundCheer') }}</span>
           </button>
+          <button
+            type="button"
+            class="theme-option liquid-background-preview"
+            :class="{ selected: playerBackground === PlayerBgType.LIQUID }"
+            :aria-checked="playerBackground === PlayerBgType.LIQUID"
+            role="radio"
+            @click="playerBackground = PlayerBgType.LIQUID"
+          >
+            <span class="preview-window"><i /><b /><em /></span>
+            <span>{{ t('settings.playerBackgroundLiquid') }}</span>
+          </button>
+          <button
+            type="button"
+            class="theme-option vinyl-noir-background-preview"
+            :class="{ selected: playerBackground === PlayerBgType.VINYL_NOIR }"
+            :aria-checked="playerBackground === PlayerBgType.VINYL_NOIR"
+            role="radio"
+            @click="playerBackground = PlayerBgType.VINYL_NOIR"
+          >
+            <span class="preview-window" aria-hidden="true" />
+            <span>{{ t('settings.playerBackgroundVinylNoir') }}</span>
+          </button>
         </div>
         <PlayerCheerSettings v-if="playerBackground === PlayerBgType.CHEER" :bpm="bpm" />
+        <PlayerFrostedGlassSettings v-else-if="playerBackground === PlayerBgType.FROSTED_GLASS" />
       </div>
       <div class="setting-row theme-background-row">
         <div>
@@ -529,6 +553,39 @@ const playerCoverStyle = computed<PlayerCoverStyle>({
 }
 .particles-background-preview b {
   background: rgb(200 186 240 / 18%);
+}
+.frosted-glass-background-preview .preview-window {
+  background:
+    repeating-linear-gradient(0deg, #d0ded532 0 1px, transparent 1px 8px),
+    repeating-linear-gradient(90deg, #d0ded532 0 1px, transparent 1px 8px),
+    radial-gradient(ellipse at 16% 19%, #d8e6df, transparent 58%),
+    radial-gradient(ellipse at 56% 74%, #688a75, transparent 68%), #263e43;
+}
+.vinyl-noir-background-preview .preview-window {
+  position: relative;
+  background: radial-gradient(ellipse at 14% 106%, #6a4827, transparent 60%), #110c09;
+}
+.vinyl-noir-background-preview .preview-window::before {
+  position: absolute;
+  top: 22%;
+  left: 86%;
+  width: 119%;
+  height: 163%;
+  border: 1px solid #493320;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      ellipse closest-side,
+      #110c09 0 3%,
+      #ae7c47 4%,
+      #78522d 8% 25%,
+      #352318 28% 31%,
+      transparent 33%
+    ),
+    repeating-radial-gradient(ellipse closest-side, transparent 0 5%, #0a08075c 5.5% 7.5%),
+    conic-gradient(#14100e 15%, #6b4629 31%, #100d0c 46%, #815631 65%, #14100e 82%);
+  content: '';
+  transform: translate(-50%, -50%) rotate(-17deg);
 }
 .mesh-background-preview .preview-window {
   background:

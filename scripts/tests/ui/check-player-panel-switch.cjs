@@ -11,6 +11,8 @@ const backgroundResources = process.argv.includes('--background-resources')
 const baseline = process.argv.includes('--baseline')
 const mesh = process.argv.includes('--mesh')
 const particles = process.argv.includes('--particles')
+const frostedGlass = process.argv.includes('--frosted-glass')
+const vinylNoir = process.argv.includes('--vinyl-noir')
 const ambient = process.argv.includes('--ambient')
 const liquid = process.argv.includes('--liquid')
 const cheerGeometry = process.argv.includes('--cheer-geometry')
@@ -38,11 +40,26 @@ protocol.registerSchemesAsPrivileged([
 app.whenReady().then(async () => {
   try {
     const covers = await Promise.all(
-      ['#cf729a', '#557bca', '#57b89e', '#c6a248'].map((background) =>
-        sharp({ create: { width: 1024, height: 1024, channels: 3, background } })
-          .jpeg()
-          .toBuffer()
-      )
+      ['#cf729a', '#557bca', '#57b89e', '#c6a248'].map((background, index) => {
+        const cover = sharp({
+          create: {
+            width: 1024,
+            height: frostedGlass ? [1024, 512, 768, 1024][index] : 1024,
+            channels: 3,
+            background
+          }
+        })
+        if (frostedGlass && index === 0) {
+          cover.composite([
+            {
+              input: { create: { width: 512, height: 1024, channels: 3, background: '#557bca' } },
+              top: 0,
+              left: 512
+            }
+          ])
+        }
+        return cover.jpeg().toBuffer()
+      })
     )
     const animatedPixels = Buffer.alloc(16 * 32 * 3)
     animatedPixels.fill(Buffer.from([225, 20, 70]), 0, 16 * 16 * 3)
@@ -75,6 +92,7 @@ app.whenReady().then(async () => {
     import Panel from './src/renderer/src/views/layout/playerPanel/Index.vue';
     import {useUIStore} from './src/renderer/src/stores/ui/uiStore';
     import {CoverAnalyzer} from './src/renderer/src/hooks/useImageColors';
+    export {PLAYER_BG_TYPES} from './src/renderer/src/constants';
     export {StageDirector,stageProjection} from './src/renderer/src/components/background/player/stageCamera';
     export {mainScreen,wingScreens,stageDeckHeight,stageLightColumns} from './src/renderer/src/components/background/player/stageScenery';
     export {createFaceOcclusion,createStageOcclusion,beginStageClip} from './src/renderer/src/components/background/player/stageOcclusion';
@@ -228,6 +246,9 @@ app.whenReady().then(async () => {
    window.panelPolling={rate:0,spectrum:false};
    window.panelPlayer=Vue.reactive({lyricsOffsetMs:0,lyricsSettingsReady:true,songLyricSettings:{songId:0,offsetMs:null,disableNetwork:false,instrumental:false},currentQueueSong:{id:0,title:'Initial',artist:'Artist',audio:'0.flac',cover:'0'},trackInfo:null,positionMs:0,durationMs:180000,durationFormatted:'3:00',playbackSpeedConfig:{enabled:false,speed:1},volume:0.5,isPlaying:true,playMode:0,queue:[],getSongPreference:()=>0,setAudioAnalysisPollingRate(rate,spectrum){window.panelPolling={rate,spectrum}},rhythmVisualConfig:{enabled:false,reducedMotion:false,intensity:1},audioAnalysis:{rms:0,lowEnergy:0,onsetStrength:0,beatSequence:0,bpm:0,spectrum:Array(64).fill(0)}});
    window.panelPlayer.setPlayMode=mode=>{window.panelPlayer.playMode=mode};
+   Object.defineProperty(window.panelPlayer,'playModeLabelKey',{
+    get:()=>['queue.sequential','queue.list','queue.single','queue.random'][window.panelPlayer.playMode]
+   });
    const policies=new Map(),settingsData=new Map(),songRequests=[];
    window.api={database:{
     saveSync:(key,value)=>{settingsData.set(key,value);return {success:true}},
@@ -246,13 +267,251 @@ app.whenReady().then(async () => {
     return {success:true,data:action==='getSong'?{...window.panelPlayer.currentQueueSong,id:params.id,duration:180,fileSize:1000,sourceId:null,lrc:lyric,lyricFormat:'lrc'}:[]};
    }},fonts:{list:async()=>({success:true,data:[]})}};
    const app=Vue.createApp({render:()=>Vue.h(Panel)});
-   const pinia=createPinia();if(${cheer})pinia.use(persisted);
+   const pinia=createPinia();if(${cheer || frostedGlass})pinia.use(persisted);
    app.use(pinia);app.use(createI18n({legacy:false,locale:'zh',messages:{zh},missingWarn:false,fallbackWarn:false}));
    const router=createRouter({history:createMemoryHistory(),routes:['/','/artist/detail','/album/detail'].map(path=>({path,component:{render:()=>null}}))});app.use(router);await router.push('/');await router.isReady();
    const ui=useUIStore();ui.showPlayer=true;if(${cheer})ui.setPlayerBgType('ambient');ui.setPlayerBgType(${JSON.stringify(background)});ui.lyricSourceOrder=['database'];ui.autoSearchNetworkLyrics=false;ui.showPlayerSpectrum=false;
    app.mount('#app');await window.panelWait(700);
+   if(${frostedGlass}) {
+    const waitFor=async (condition,message)=>{
+      for(let i=0;i<160&&!condition();i++)await window.panelWait(25);
+      if(!condition())throw Error(message);
+    };
+    ui.pauseAnimationsOnBlur=false;
+    ui.showPlayerAppearance=true;
+    const card=()=>document.querySelector('.frosted-glass-background-preview');
+    await waitFor(card,'The appearance drawer must offer wired frosted glass');
+    card().click();
+    const canvas=()=>document.querySelector('.frosted-glass-canvas.is-rendered');
+    await waitFor(canvas,'The frosted glass shader must initialize');
+    const gl=canvas().getContext('webgl2');
+    const program=gl.getParameter(gl.CURRENT_PROGRAM);
+    const uniform=name=>gl.getUniform(program,gl.getUniformLocation(program,name));
+    if(card().getAttribute('aria-checked')!=='true'||
+      PanelCheck.deserializeUIPreferences(JSON.stringify({playerBgType:ui.playerBgType})).playerBgType!=='frosted-glass')
+      throw Error('Wired frosted glass must be selected and restorable');
+
+    const player=window.panelPlayer;
+    player.rhythmVisualConfig.enabled=true;
+    player.audioAnalysis.lowEnergy=0.32;
+    await waitFor(()=>uniform('u_time')>0&&uniform('u_energy')>0.2,'Light and bass must animate');
+    const edgesAtNextDraw=()=>new Promise(resolve=>{
+      const draw=gl.drawArrays;
+      gl.drawArrays=function(...args){
+        gl.drawArrays=draw;
+        draw.apply(gl,args);
+        const width=gl.drawingBufferWidth;
+        const left=Math.floor(width*0.40);
+        const span=Math.floor(width*0.20);
+        const pixels=new Uint8Array(span*4);
+        const rows=[0.014,0.18,0.30,0.45,0.60,0.67,0.72,0.84,0.986];
+        resolve(rows.map(fraction=>{
+          gl.readPixels(left,Math.floor(gl.drawingBufferHeight*fraction),span,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+          let redPixels=0;
+          for(let i=0;i<pixels.length;i+=4)if(pixels[i]>=pixels[i+2]-8)redPixels++;
+          return (left+redPixels)/width;
+        }));
+      };
+    });
+    await waitFor(()=>uniform('u_mix')===1&&uniform('u_time')>=0.9,'The first cover and waves must be visible');
+    const startEdges=await edgesAtNextDraw();
+    const startTime=uniform('u_time');
+    await waitFor(()=>uniform('u_time')>startTime+1.7,'Refraction animation must keep running');
+    const movedEdges=await edgesAtNextDraw();
+    const shifts=movedEdges.map((edge,index)=>edge-startEdges[index]);
+    if(startEdges.some(edge=>Math.abs(edge-0.5)>0.05)||movedEdges.some(edge=>Math.abs(edge-0.5)>0.05)||
+      Math.abs(shifts[0])>0.004||Math.abs(shifts.at(-1))>0.004||Math.min(...shifts)>-0.005||Math.max(...shifts)<0.008)
+      throw Error('The local refraction must bend the artwork in both directions while its edges stay anchored: '+JSON.stringify(shifts));
+
+    const track=player.currentQueueSong;
+    const hasCover=id=>document.querySelector('.frosted-glass-fallback img')?.src.includes('path='+id+'&');
+    player.currentQueueSong={...track,id:1,cover:'1'};
+    await waitFor(()=>uniform('u_currentAspect')>1.9&&uniform('u_mix')<1,'Artwork must keep its aspect and crossfade on track change');
+    player.currentQueueSong={...track,id:2,cover:'2'};
+    await waitFor(()=>hasCover(2),'The intermediate cover must reach the background');
+    player.currentQueueSong={...track,id:3,cover:'3'};
+    await waitFor(()=>hasCover(3)&&uniform('u_currentAspect')===1&&uniform('u_mix')===1,'Rapid track changes must settle on the latest cover');
+
+    const glassSettings=()=>document.querySelector('.player-frosted-glass-settings');
+    const settingLabels=['Brightness','Frost','Emboss','Wire','Disturbance','Speed'];
+    const slider=key=>glassSettings().querySelector('input[aria-label="'+zh.playerPanel['frostedGlass'+key]+'"]');
+    const changeGlass=(key,value)=>{
+      const input=slider(key);
+      input.value=String(value);
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    if(!glassSettings()||glassSettings().open||document.querySelector('.player-cheer-settings'))
+      throw Error('The selected glass background must offer its own collapsed controls');
+    glassSettings().querySelector('summary').click();
+    if(!glassSettings().open||settingLabels.some(key=>slider(key)?.value!=='100'))
+      throw Error('Glass sliders must start from the established appearance');
+    const stageLights=JSON.stringify(ui.playerCheerLights);
+    const glassValues={brightness:125,frost:0,emboss:135,wire:40,disturbance:55,speed:0};
+    settingLabels.forEach(key=>changeGlass(key,glassValues[key.toLowerCase()]));
+    const matchesUniform=(name,value)=>Math.abs(uniform(name)-value)<0.00001;
+    await waitFor(()=>Object.entries(glassValues).filter(([key])=>key!=='speed')
+        .every(([key,value])=>matchesUniform('u_'+key,value/100)),
+      'Glass appearance sliders must change their shader parameters live');
+    const stoppedWave=uniform('u_waveTime'), liveLight=uniform('u_time');
+    await waitFor(()=>uniform('u_time')>liveLight+0.1,'The glass must still draw when wave speed is zero');
+    if(uniform('u_waveTime')!==stoppedWave)throw Error('Zero wave speed must hold the refraction phase');
+    changeGlass('Speed',140);
+    await waitFor(()=>uniform('u_waveTime')>stoppedWave,'A higher wave speed must resume the same phase');
+    glassValues.speed=140;
+
+    ui.reduceMotion=true;
+    await waitFor(()=>uniform('u_time')===0&&uniform('u_waveTime')===0&&uniform('u_energy')===0,'Reduced motion must stop the shader animation');
+    changeGlass('Brightness',80);
+    glassValues.brightness=80;
+    await waitFor(()=>matchesUniform('u_brightness',0.8),'Glass sliders must also refresh the static view');
+    PanelCheck.flushPlayerDataStorage();
+    const saved=settingsData.get('pinia.ui.preferences.v1');
+    const restore=PanelCheck.deserializeUIPreferences;
+    if(!saved||JSON.stringify(restore(saved).playerFrostedGlassSettings)!==JSON.stringify(glassValues)||
+      JSON.stringify(restore(saved).playerCheerLights)!==stageLights)
+      throw Error('Glass settings must be stored separately from the stage settings');
+    const clamped=restore(JSON.stringify({playerFrostedGlassSettings:{brightness:20,frost:500,emboss:'110',disturbance:-30,speed:500}})).playerFrostedGlassSettings;
+    if(clamped.brightness!==50||clamped.frost!==150||clamped.emboss!==100||
+      clamped.wire!==100||clamped.disturbance!==0||clamped.speed!==200)
+      throw Error('Restored glass preferences must clamp bounds and fill missing or invalid values');
+
+    player.currentQueueSong={...track,id:4,cover:null};
+    await waitFor(()=>!document.querySelector('.frosted-glass-fallback img'),'A track without a cover must use the palette');
+    const glError=gl.getError();
+    if(glError!==gl.NO_ERROR||uniform('u_mix')!==1)throw Error('The palette must render without a GPU error or animation');
+    gl.getExtension('WEBGL_lose_context').loseContext();
+    await waitFor(()=>!canvas()&&getComputedStyle(document.querySelector('.frosted-glass-fallback')).display!=='none',
+      'The CSS glass must replace the canvas after WebGL context loss');
+    ui.reduceMotion=false;
+    player.currentQueueSong=track;
+    await waitFor(()=>hasCover(0),'The fallback must still display the cover');
+    const fallback=document.querySelector('.frosted-glass-fallback');
+    const fallbackImage=fallback.querySelector('img');
+    if(getComputedStyle(fallback).filter!=='brightness(0.8)'||getComputedStyle(fallbackImage).filter!=='blur(0px)'||
+      Math.abs(Number(fallback.style.getPropertyValue('--glass-wire-alpha'))-31/255*0.4)>0.00001)
+      throw Error('The CSS fallback must use the saved brightness, frost and wire settings');
+    if(fallbackImage.getAnimations().length)
+      throw Error('The fallback artwork must stay anchored');
+    ui.reduceMotion=true;
+    ui.setPlayerBgType('ambient');
+    await waitFor(()=>!glassSettings()&&!fallback.isConnected,'Leaving glass must hide its settings');
+    card().click();
+    await waitFor(()=>glassSettings()&&canvas(),'Returning to glass must restore the selected effect');
+    const restoredGL=canvas().getContext('webgl2');
+    const restoredProgram=restoredGL.getParameter(restoredGL.CURRENT_PROGRAM);
+    const restoredUniform=name=>restoredGL.getUniform(restoredProgram,restoredGL.getUniformLocation(restoredProgram,name));
+    if(slider('Speed').value!=='140'||Math.abs(restoredUniform('u_brightness')-0.8)>0.00001)
+      throw Error('Returning to glass must use its saved settings in the sliders and renderer');
+    glassSettings().querySelector('summary').click();
+    const reset=[...glassSettings().querySelectorAll('button')].find(button=>button.textContent.trim()===zh.settings.restoreDefault);
+    reset.click();
+    await waitFor(()=>settingLabels.every(key=>slider(key).value==='100')&&restoredUniform('u_brightness')===1,
+      'Restore defaults must reset all glass settings and redraw');
+    if(JSON.stringify(ui.playerCheerLights)!==stageLights)throw Error('Resetting glass must leave the stage settings independent');
+    app.unmount();
+    return;
+   }
+   if(${vinylNoir}) {
+    const waitFor=async (condition,message)=>{
+      for(let i=0;i<160&&!condition();i++)await window.panelWait(25);
+      if(!condition())throw Error(message);
+    };
+    ui.pauseAnimationsOnBlur=false;
+    ui.showPlayerAppearance=true;
+    const card=()=>document.querySelector('.vinyl-noir-background-preview');
+    await waitFor(card,'The appearance drawer must offer Amber vinyl');
+    card().click();
+    const canvas=()=>document.querySelector('.vinyl-noir-canvas.is-rendered');
+    await waitFor(canvas,'Amber vinyl must initialize WebGL');
+    const gl=canvas().getContext('webgl2');
+    const program=gl.getParameter(gl.CURRENT_PROGRAM);
+    const turnLocation=gl.getUniformLocation(program,'u_turn');
+    const driftLocation=gl.getUniformLocation(program,'u_driftTime');
+    const turn=()=>gl.getUniform(program,turnLocation);
+    const drift=()=>gl.getUniform(program,driftLocation);
+    if(card().getAttribute('aria-checked')!=='true'||
+      PanelCheck.deserializeUIPreferences(JSON.stringify({playerBgType:ui.playerBgType})).playerBgType!=='vinyl-noir')
+      throw Error('Amber vinyl must be selected and restorable');
+    ui.showPlayerAppearance=false;
+
+    await waitFor(()=>turn()>0.004,'The disc must turn during playback');
+    if(turn()>0.08)throw Error('The disc should rotate slowly');
+    const sampleAtNextDraw=(regions)=>new Promise(resolve=>{
+      const draw=gl.drawArrays;
+      gl.drawArrays=function(...args){
+        gl.drawArrays=draw;
+        draw.apply(gl,args);
+        resolve(regions.map(([left,bottom,widthFraction,heightFraction])=>{
+          const width=Math.floor(gl.drawingBufferWidth*widthFraction);
+          const height=Math.floor(gl.drawingBufferHeight*heightFraction);
+          const pixels=new Uint8Array(width*height*4);
+          gl.readPixels(Math.floor(gl.drawingBufferWidth*left),Math.floor(gl.drawingBufferHeight*bottom),
+            width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+          return pixels;
+        }));
+      };
+    });
+    const changedPixels=(first,second)=>{
+      let count=0;
+      for(let i=0;i<first.length;i+=4)if(Math.abs(first[i]-second[i])>8)count++;
+      return count;
+    };
+    const labelRegion=[0.70,0.61,0.29,0.38];
+    const grooveRegion=[0.52,0.21,0.36,0.31];
+    const [firstLabel,firstGrooves]=await sampleAtNextDraw([labelRegion,grooveRegion]);
+    const firstTurn=turn();
+    await waitFor(()=>turn()>=firstTurn+0.015,'The disc must keep turning');
+    const [secondLabel,secondGrooves]=await sampleAtNextDraw([labelRegion,grooveRegion]);
+    if(changedPixels(firstLabel,secondLabel)<80)
+      throw Error('Turning must move visible detail on the disc label');
+    const changedGrooveFraction=changedPixels(firstGrooves,secondGrooves)/(firstGrooves.length/4);
+    if(changedGrooveFraction<0.04)
+      throw Error('Rotation should be visible across the grooves outside the label: '+changedGrooveFraction.toFixed(3));
+
+    const player=window.panelPlayer;
+    player.isPlaying=false;
+    await Vue.nextTick();
+    const stopped=turn();
+    const dustRegion=[0.04,0.32,0.31,0.44];
+    const [firstDust]=await sampleAtNextDraw([dustRegion]);
+    const firstDrift=drift();
+    await waitFor(()=>drift()>firstDrift+0.6,'The floating dust should continue drifting when playback pauses');
+    const [secondDust]=await sampleAtNextDraw([dustRegion]);
+    if(changedPixels(firstDust,secondDust)<35)
+      throw Error('Drifting must visibly move the background dust');
+    if(turn()!==stopped)throw Error('Pausing should retain the disc angle');
+    player.isPlaying=true;
+    await waitFor(()=>turn()>stopped,'The disc must resume from the angle where it paused');
+
+    player.currentQueueSong={...player.currentQueueSong,id:20,cover:null};
+    await Vue.nextTick();
+    if(canvas()?.getContext('webgl2')!==gl)throw Error('Amber vinyl should keep its canvas without cover artwork');
+    ui.reduceMotion=true;
+    await Vue.nextTick();
+    const reduced=turn();
+    const reducedDrift=drift();
+    await window.panelWait(160);
+    if(turn()!==reduced||drift()!==reducedDrift)throw Error('Reduced motion should freeze the disc and dust');
+
+    gl.getExtension('WEBGL_lose_context').loseContext();
+    const fallback=()=>document.querySelector('.vinyl-noir-fallback');
+    await waitFor(()=>!canvas()&&getComputedStyle(fallback()).display!=='none',
+      'Amber vinyl must show its static design after WebGL context loss');
+    await waitFor(()=>document.querySelectorAll('.panel-background-layer').length===1,
+      'Amber vinyl must finish revealing even after context loss');
+    ui.setPlayerBgType('ambient');await Vue.nextTick();
+    const getContext=HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext=function(type,...options){
+      return type==='webgl2'&&this.matches('.vinyl-noir-canvas')?null:getContext.call(this,type,...options);
+    };
+    ui.setPlayerBgType('vinyl-noir');
+    await waitFor(()=>fallback()&&getComputedStyle(fallback()).display!=='none'&&!canvas(),
+      'Amber vinyl must work on first mount with WebGL disabled');
+    HTMLCanvasElement.prototype.getContext=getContext;
+    return;
+   }
    if(${backgroundResources}) {
-    const selectors={album:'.panel-background-item',ambient:'.ambient-bubble-layer',liquid:'.liquid-background-canvas',mesh:'.mesh-flow-background',particles:'.particle-flow-background',cheer:'.stage-background'};
+    const selectors={album:'.panel-background-item',ambient:'.ambient-bubble-layer',liquid:'.liquid-background-canvas','frosted-glass':'.frosted-glass-background','vinyl-noir':'.vinyl-noir-background',mesh:'.mesh-flow-background',particles:'.particle-flow-background',cheer:'.stage-background'};
     const all=Object.values(selectors).join(',');
     const decode=HTMLImageElement.prototype.decode, decoded=[];
     HTMLImageElement.prototype.decode=function(){
@@ -264,8 +523,9 @@ app.whenReady().then(async () => {
       for(const mode of Object.keys(selectors)){
         const outgoing=document.querySelector(all);
         const canvas=outgoing?.matches('canvas')?outgoing:outgoing?.querySelector('canvas');
-        const usesWebGL=outgoing?.matches([selectors.liquid,selectors.mesh,selectors.particles].join(','));
-        const gl=usesWebGL?canvas?.getContext('webgl'):null;
+        const usesWebGL2=outgoing?.matches([selectors['frosted-glass'],selectors['vinyl-noir']].join(','));
+        const usesWebGL=usesWebGL2||outgoing?.matches([selectors.liquid,selectors.mesh,selectors.particles].join(','));
+        const gl=usesWebGL?canvas?.getContext(usesWebGL2?'webgl2':'webgl'):null;
         if(usesWebGL&&!gl)throw Error('Expected an active WebGL context');
         ui.setPlayerBgType(mode);await Vue.nextTick();
         const changed = outgoing && !outgoing.matches(selectors[mode]);
@@ -297,6 +557,8 @@ app.whenReady().then(async () => {
           for(let i=0;i<12&&!gl.isContextLost();i++)await window.panelWait(25);
           if(!gl.isContextLost())throw Error('Outgoing WebGL context was not released');
         }
+        if(changed&&outgoing.matches(selectors.cheer)&&(!canvas||canvas.width||canvas.height))
+          throw Error('Outgoing stage canvas was not released');
       }
       for(const [style,selector] of [['vinyl','.vinyl-label img'],['standard','.cover-card img']]){
         const previous=document.querySelector('.cover-frame img')?.getAttribute('src');
@@ -603,11 +865,10 @@ app.whenReady().then(async () => {
         throw Error('The existing high overlook frames the completed rear stands');
     }
     director.advance(12);
-    const sweepStart=director.pose();
+    const rearStand=director.pose();
     director.advance(4.5);
-    const sweepMove=director.pose();
-    if(sweepStart.eye[0]===sweepMove.eye[0]||!inFrame(PanelCheck.stageProjection(sweepMove,960,540)(rearCenter),960,540))
-      throw Error('The new upper-stand sweep travels while keeping the rear seats in frame');
+    if(director.pose()!==rearStand||!inFrame(PanelCheck.stageProjection(rearStand,960,540)(rearCenter),960,540))
+      throw Error('The fixed upper-stand shot keeps the rear seats in frame');
     director.advance(5.2);
     const reverse=director.pose(),reverseProject=PanelCheck.stageProjection(reverse,960,540);
     if(reverse.eye[2]>-132||!inFrame(reverseProject([0,13,18]),960,540)||!inFrame(reverseProject([0,20,-119]),960,540))
@@ -635,7 +896,8 @@ app.whenReady().then(async () => {
     if(!bounds||Math.abs(bounds.right-innerWidth)>2||bounds.width>421||bounds.height<innerHeight-2)
       throw Error('Appearance opens as a full-height right drawer: '+JSON.stringify({bounds,width:innerWidth,height:innerHeight}));
     const cards=[...drawer.querySelectorAll('.theme-options button')].map(card=>card.getBoundingClientRect());
-    if(cards.length!==8||cards.some(card=>Math.abs(card.width-cards[0].width)>0.1||Math.abs(card.height-cards[0].height)>0.1))
+    const backgroundCount=PanelCheck.PLAYER_BG_TYPES.length;
+    if(cards.length!==backgroundCount+2||cards.some(card=>Math.abs(card.width-cards[0].width)>0.1||Math.abs(card.height-cards[0].height)>0.1))
       throw Error('Cover and background previews use the same card dimensions');
     const drawerBody=drawer.querySelector('.ep-drawer-body'),tabs=drawer.querySelector('.appearance-tabs');
     if(tabs.querySelectorAll('button').length!==2)throw Error('Cheer settings share the cover and background tab');
@@ -658,7 +920,7 @@ app.whenReady().then(async () => {
       option.click();await Vue.nextTick();
     };
     const chosen=(label)=>[...drawer.querySelectorAll('button[role=radio]')].find(item=>item.textContent.trim()===label);
-    if(drawer.querySelectorAll('.player-background-options [role=radio]').length!==6||chosen(zh.settings.playerBackgroundCheer)?.getAttribute('aria-checked')!=='true')
+    if(drawer.querySelectorAll('.player-background-options [role=radio]').length!==backgroundCount||chosen(zh.settings.playerBackgroundCheer)?.getAttribute('aria-checked')!=='true')
       throw Error('The drawer includes every supported background and shows the active theme');
     chosen(zh.settings.playerCoverStyleVinyl).click();await Vue.nextTick();
     if(ui.playerCoverStyle!=='vinyl')throw Error('The cover style applies in the open player');
@@ -808,7 +1070,7 @@ app.whenReady().then(async () => {
       throw Error('Editing a custom color immediately recolors the actual lightsticks: '+[ui.playerCheerColor,customPixels,tealPixels]);
     const range=(label)=>settings.querySelector('input[type=range][aria-label="'+label+'"]');
     const {cheerDensity,cheerUniformity,cheerBrightness}=zh.playerPanel;
-    const paintStage=async()=>{await Vue.nextTick();await new Promise(requestAnimationFrame)};
+    const paintStage=async()=>{await Vue.nextTick();await window.panelWait(65)};
     const changeLight=async(label,value)=>{
       const input=range(label);input.value=String(value);input.dispatchEvent(new Event('input',{bubbles:true}));
       await paintStage();
@@ -816,12 +1078,25 @@ app.whenReady().then(async () => {
     if(range(cheerDensity)?.value!=='65'||range(cheerUniformity)?.value!=='50'||range(cheerBrightness)?.value!=='100')
       throw Error('Existing cheer preferences use the original light defaults');
     for(const label of [cheerDensity,cheerUniformity,cheerBrightness])checkSliderRow(range(label));
+    const aisleBrightness=()=>{
+      const width=Math.floor(canvas.width*0.02),height=Math.floor(canvas.height*0.08);
+      pixelContext.drawImage(canvas,Math.floor(canvas.width*0.49),Math.floor(canvas.height*0.76),
+        width,height,0,0,width,height);
+      const {data}=pixelContext.getImageData(0,0,width,height);
+      let red=0;
+      for(let i=0;i<data.length;i+=4)red+=data[i];
+      return red/(width*height);
+    };
     await changeLight(cheerDensity,0);
-    if(colorPixels(true)>customPixels/3)throw Error('Zero density turns off the lightsticks');
+    const zeroDensityPixels=colorPixels(true);
+    const unlitAisle=aisleBrightness();
+    // Palette lighting still colors the stage and some audience pixels when all sticks are off.
+    if(zeroDensityPixels>customPixels/2)throw Error('Zero density turns off the lightsticks: '+JSON.stringify({zeroDensityPixels,customPixels,lights:ui.playerCheerLights}));
     await changeLight(cheerDensity,100);
     if(colorPixels(true)<=customPixels)throw Error('Full density lights more occupied seats');
+    if(aisleBrightness()>unlitAisle+8)throw Error('Full density must not brighten the empty central aisle');
     await changeLight(cheerBrightness,0);
-    if(colorPixels(true)>customPixels/3)throw Error('Zero brightness turns off the lightsticks and spill');
+    if(colorPixels(true)>customPixels/2)throw Error('Zero brightness turns off the lightsticks');
     await changeLight(cheerDensity,39);await changeLight(cheerBrightness,120);
     const looserLights=canvas.toDataURL();
     await changeLight(cheerUniformity,87);
@@ -846,7 +1121,8 @@ app.whenReady().then(async () => {
     };
     const {cheerSingleColor,cheerMixedColors,cheerAddColor}=zh.playerPanel;
     await selectMode(cheerMixedColors);
-    if(colorPixels('red')<150||colorPixels(false)<150)throw Error('Mixed mode draws warm and teal lightsticks simultaneously');
+    const mixedPixels=[colorPixels('red'),colorPixels(false)];
+    if(mixedPixels.some(count=>count<150))throw Error('Mixed mode draws warm and teal lightsticks simultaneously: '+mixedPixels);
     const addColor=[...settings.querySelectorAll('button')].find(button=>button.textContent.trim()===cheerAddColor);
     if(!addColor)throw Error('Missing add-color control');
     addColor.click();await Vue.nextTick();
@@ -900,6 +1176,7 @@ app.whenReady().then(async () => {
    if(${cheerGeometry}) {
     const canvas=document.querySelector('.stage-background canvas');
     if(ui.playerBgType!=='cheer'||!canvas||canvas.width<=300)throw Error('The arena renders through the cheer background preference');
+    if(canvas.width*canvas.height>720000)throw Error('The stage must respect its canvas pixel budget');
     const {StageMusic,spotlightCue,markerIntensity}=PanelCheck;
     const isolated=[[0,24],[24,47],[47,64]].map(([start,end])=>({
       rms:0.23,lowEnergy:0,onsetStrength:0,bpm:120,beatSequence:0,
@@ -962,10 +1239,11 @@ app.whenReady().then(async () => {
     await waitForWings(blank,'A song without a cover must clear both wing screens');
     window.panelPlayer.currentQueueSong=song;
     await waitForWings(pink,'The wing screens must restore artwork when it is available');
+    const establishingPose=director.pose();
     director.advance(5);
     director.onBeat(1);
     const center=PanelCheck.stageProjection(director.pose(),960,540);
-    if(director.pose().eye[0]!==0||director.pose().eye[2]<=-110||center([0,stageDeckHeight,-46]).x!==center([0,17.5,24]).x)throw Error('The front shot moves along the central aisle and holds for at least 5.5 seconds');
+    if(director.pose()!==establishingPose||center([0,stageDeckHeight,-46]).x!==center([0,17.5,24]).x)throw Error('The front shot holds on the central aisle for at least 5.5 seconds');
     director.advance(0.6);
     director.onBeat(0.4);
     if(director.pose().eye[0]!==0)throw Error('A weaker beat off the four-beat count holds the shot');
@@ -999,7 +1277,7 @@ app.whenReady().then(async () => {
     director.advance(3.9);
     director.onBeat(1);
     assertNearStage();
-    if(director.pose().eye[0]<=nearStart.eye[0]||director.pose().eye[2]<=nearStart.eye[2])throw Error('The stage close-up drifts diagonally before its next eligible cut');
+    if(director.pose()!==nearStart)throw Error('The stage close-up keeps its projection before its next eligible cut');
     director.advance(0.3);
     director.onBeat(1);
     const side=PanelCheck.stageProjection(sidePose,960,540);
@@ -1127,7 +1405,8 @@ app.whenReady().then(async () => {
       setHidden(false);
       await Vue.nextTick();await window.panelWait(150);
       if(images.length!==3)throw Error('Showing the arena loads the latest wing artwork once');
-      if(images.some(image=>image.hasAttribute('src')))throw Error('Temporary cover images release their sources after use');
+      if(images[0].hasAttribute('src')||images[2].hasAttribute('src')||!images[1].src.includes('path=2&'))
+        throw Error('Wing artwork and superseded covers release their sources, while the current cover stays reusable');
     } finally {
       window.Image=NativeImage;
       delete document.hidden;
@@ -1355,9 +1634,13 @@ app.whenReady().then(async () => {
         "document.querySelector('.stage-background').closest('.panel-background-layer').parentElement.nextElementSibling.style.removeProperty('visibility');true"
       )
     }
-    if (backgroundResources) {
+    if (backgroundResources || frostedGlass || vinylNoir) {
       console.log(
-        'Player appearance: 18 background and 6 cover style switches, released WebGL contexts and artwork'
+        frostedGlass
+          ? 'Wired frosted glass: live controls, separate persistence, anchored refraction, crossfade and GPU fallback'
+          : vinylNoir
+            ? 'Amber vinyl: visible disc rotation, independent dust drift, reduced motion and GPU fallback'
+            : 'Player appearance: 24 background and 6 cover style switches, released WebGL contexts and artwork'
       )
       window.destroy()
       app.exit(0)

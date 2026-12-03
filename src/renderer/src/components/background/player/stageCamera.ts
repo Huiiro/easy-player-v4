@@ -1,16 +1,12 @@
 export type WorldPoint = readonly [x: number, y: number, z: number]
 
-interface CameraPose {
+export interface CameraPose {
   eye: WorldPoint
   target: WorldPoint
   lens: number
 }
 
-interface CameraShot {
-  from: WorldPoint
-  to: WorldPoint
-  target: WorldPoint
-  lens: number
+interface CameraShot extends CameraPose {
   minHold: number
   maxHold: number
 }
@@ -31,26 +27,23 @@ const NEAR = 2
 const cameraAngles = [
   // Rear concourse on the runway axis.
   {
-    from: [0, 26, -110],
-    to: [0, 30, -99],
+    eye: [0, 26, -110],
     target: [0, 10, -4],
     lens: 0.96,
     minHold: 5.5,
     maxHold: 12
   },
-  // A dolly just above the floor seats, with the thrust platform in frame.
+  // Just above the floor seats, with the thrust platform in frame.
   {
-    from: [5, 9, -69],
-    to: [3, 10.5, -57],
+    eye: [5, 9, -69],
     target: [0, 12, 12],
     lens: 1.03,
     minHold: 5.1,
     maxHold: 10.5
   },
-  // A short diagonal move in front of the stage, from the deck to the lighting rig.
+  // A diagonal view in front of the stage, from the deck to the lighting rig.
   {
-    from: [-4.7, 8.25, -29.5],
-    to: [4.1, 8.65, -25.8],
+    eye: [-4.7, 8.25, -29.5],
     target: [0, 13.1, 15],
     lens: 0.87,
     minHold: 4.1,
@@ -58,17 +51,15 @@ const cameraAngles = [
   },
   // Elevated side stand, looking across the floor toward the opposite bowl.
   {
-    from: [-86, 33, -34],
-    to: [-77, 40, -30],
+    eye: [-86, 33, -34],
     target: [7, 11, -10],
     lens: 0.86,
     minHold: 5.7,
     maxHold: 12
   },
-  // A tracking camera outside the runway fence, looking past its lit edge.
+  // Outside the runway fence, looking past its lit edge.
   {
-    from: [20, 5.2, -56],
-    to: [16.5, 5.8, -52],
+    eye: [20, 5.2, -56],
     target: [-2, 2.5, -28],
     lens: 0.85,
     minHold: 4.8,
@@ -76,8 +67,7 @@ const cameraAngles = [
   },
   // A medium shot of the right cover screen and the backline beneath it.
   {
-    from: [30.5, 12.5, -13],
-    to: [36.4, 11, -7.8],
+    eye: [30.5, 12.5, -13],
     target: [43.8, 11, 19],
     lens: 0.96,
     minHold: 4.4,
@@ -86,8 +76,7 @@ const cameraAngles = [
 ] as const
 
 const cheerOverlook = {
-  from: [-123, 30.5, -73],
-  to: [-118, 29.8, -69],
+  eye: [-123, 30.5, -73],
   target: [11, 7, -61],
   lens: 0.82,
   minHold: 6.2,
@@ -95,10 +84,9 @@ const cheerOverlook = {
 } as const
 
 const rearStandShots: readonly CameraShot[] = [
-  // Track the continuous upper bowl from the side, with the rear curve in the center.
+  // The continuous upper bowl from the side, with the rear curve in the center.
   {
-    from: [-98, 32, -28],
-    to: [-90, 34, -33],
+    eye: [-98, 32, -28],
     target: [13, 15, -82],
     lens: 0.88,
     minHold: 5.5,
@@ -106,8 +94,7 @@ const rearStandShots: readonly CameraShot[] = [
   },
   // Reverse the view from behind the rear seats down the runway axis.
   {
-    from: [-12, 32.5, -141],
-    to: [10, 33.3, -133],
+    eye: [-12, 32.5, -141],
     target: [0, 10.5, -10],
     lens: 0.89,
     minHold: 5.6,
@@ -143,19 +130,7 @@ export class StageDirector {
   }
 
   pose(): CameraPose {
-    const { from, to, target, lens, maxHold } = shots[this.shot]
-    const progress = Math.min(1, this.elapsed / maxHold)
-    // Keep moving throughout the shot while easing into the camera move.
-    const travel = progress * (0.62 + 0.38 * progress)
-    return {
-      eye: [
-        from[0] + (to[0] - from[0]) * travel,
-        from[1] + (to[1] - from[1]) * travel,
-        from[2] + (to[2] - from[2]) * travel
-      ],
-      target,
-      lens
-    }
+    return shots[this.shot]
   }
 
   private cut(): void {

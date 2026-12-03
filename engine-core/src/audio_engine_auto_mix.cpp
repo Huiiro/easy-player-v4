@@ -134,7 +134,6 @@ namespace {
         if (trailing >= info.sample_rate * 6 / 10)
             end = std::min<int64_t>(total, last_audible + info.sample_rate * 15 / 100);
 
-        const int64_t vocal_end_frame = end;
         auto average_level = [&](int64_t from, int64_t to) {
             double sum = 0.0;
             int count = 0;
@@ -174,19 +173,6 @@ namespace {
                         break;
                     }
                 }
-                // An exhausted fade-out can sound like a gap even after literal
-                // silence is removed. Finish near its last useful energy, while
-                // bounding the amount of musical material skipped.
-                const double outro_reference = average_level(end - info.sample_rate * 6LL, end - info.sample_rate * 2LL);
-                if (outro_reference > auto_mix::silence_floor && late < outro_reference * 0.4) {
-                    int64_t energetic_end = end;
-                    for (const auto& level : levels)
-                        if (level.end <= end && level.rms >= std::max(silence_threshold, peak * 0.30))
-                            energetic_end = level.end;
-                    const int64_t allowance = static_cast<int64_t>(info.sample_rate) * std::min(8, max_ms / 1000 + 2);
-                    if (energetic_end < end && end - energetic_end <= allowance && energetic_end > info.sample_rate * 2LL)
-                        end = energetic_end;
-                }
                 separation = auto_mix::difference(
                     auto_mix::summarize(levels, end - info.sample_rate * 4LL, end),
                     auto_mix::summarize(intro, 0, read));
@@ -201,7 +187,7 @@ namespace {
         plan.scanned_frames = cursor - start; plan.trailing_frames = trailing;
         plan.peak_rms = peak; plan.silence_threshold = silence_threshold;
         plan.incoming_start = incoming_start;
-        plan.vocal_end_frame = vocal_end_frame;
+        plan.vocal_end_frame = end;
         plan.earlier_rms = earlier; plan.late_rms = late; plan.separation = separation;
         plan.fallback_reason = fade > 0 ? nullptr : "maximum overlap is zero";
         if (cancelled()) return fallback_plan("superseded");
@@ -464,22 +450,25 @@ void AudioEngine::compute_auto_fade_plan(const std::string& current_path, const 
 }
 
 
-AutoMixStemRequest AudioEngine::auto_mix_stem_request() const {
+AutoMixStemRequest AudioEngine::auto_mix_stem_request(bool fixed_timing) const {
     std::lock_guard<std::mutex> lock(decoder_mutex_);
     const auto& current = decoder_.track_info();
     if (!crossfade_speed_supported() || !crossfade_auto_.load() || !crossfade_enabled_.load() || transition_active_.load() ||
         next_track_path_.empty() || !auto_fade_intro_.empty() || !auto_mix_out_vocals_.empty() || auto_fade_frames_ <= 0 || current.sample_rate <= 0 ||
         current.channels < 1 || current.channels > 2 || auto_fade_frames_ > current.sample_rate * 12LL ||
         decoder_.position() >= auto_fade_end_frame_ - auto_fade_frames_) return {};
+    const auto end = fixed_timing ? auto_fade_end_frame_ : auto_fade_vocal_end_frame_;
     return {current.file_path, next_track_path_, auto_fade_revision_, current.sample_rate,
-        current.channels, std::max<int64_t>(0, auto_fade_vocal_end_frame_ - auto_fade_frames_),
-        auto_fade_incoming_start_frame_, auto_fade_frames_, vocal_cue_enabled_.load()};
+        current.channels, std::max<int64_t>(0, end - auto_fade_frames_),
+        auto_fade_incoming_start_frame_, auto_fade_frames_, !fixed_timing && vocal_cue_enabled_.load()};
 }
 
-bool AudioEngine::set_auto_mix_vocals(uint64_t revision, const std::string& out_path, const std::string& in_path, int64_t cue_frame, int64_t out_start_frame) {
-    const auto request = auto_mix_stem_request();
+bool AudioEngine::set_auto_mix_vocals(uint64_t revision, const std::string& out_path, const std::string& in_path,
+    int64_t cue_frame, int64_t out_start_frame, bool fixed_timing) {
+    const auto request = auto_mix_stem_request(fixed_timing);
     if (request.revision != revision || request.fade_frames <= 0) return false;
     const int64_t outgoing_start = out_start_frame >= 0 ? out_start_frame : request.out_start_frame;
+    if (fixed_timing && outgoing_start != request.out_start_frame) return false;
     if (outgoing_start < std::max<int64_t>(0, request.out_start_frame - request.sample_rate * 8LL) ||
         outgoing_start > request.out_start_frame) return false;
     const int64_t incoming_start = cue_frame >= 0 ? cue_frame : request.in_start_frame;

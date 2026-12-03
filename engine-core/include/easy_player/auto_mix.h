@@ -90,19 +90,18 @@ public:
     void process(float* outgoing, const float* incoming, int frames, int channels,
         int64_t offset, int64_t total, double separation) {
         if (channels != channels_ || total <= 0) return;
+        const float correction = static_cast<float>(0.15 + 0.05 * std::clamp(separation, 0.0, 1.0));
         for (int frame = 0; frame < frames; ++frame) {
             const float t = std::clamp(static_cast<float>(offset + frame) / std::max<int64_t>(1, total - 1), 0.0f, 1.0f);
             const auto full = gains(t, 0);
-            const float low_t = std::clamp((t - 0.42f) / 0.16f, 0.0f, 1.0f);
+            const float low_t = std::clamp((t - 0.25f) / 0.50f, 0.0f, 1.0f);
             const auto bass = gains(low_t * low_t * (3 - 2 * low_t), 0);
             for (int c = 0; c < channels; ++c) {
                 const size_t at = static_cast<size_t>(frame) * channels + c;
                 const float a = outgoing[at], b = incoming[at];
                 out_bass_[c] += bass_alpha_ * (a - out_bass_[c]);
                 in_bass_[c] += bass_alpha_ * (b - in_bass_[c]);
-                // Keep 65-70% of the unfiltered bass envelope too, so low
-                // voices retain their fundamentals while the bass lines trade.
-                const float correction = static_cast<float>(0.30 + 0.05 * std::clamp(separation, 0.0, 1.0));
+                // Keep at least 80% of the full-band envelope in the bass.
                 outgoing[at] = a * full.first + b * full.second + correction *
                     (out_bass_[c] * (bass.first - full.first) +
                      in_bass_[c] * (bass.second - full.second));

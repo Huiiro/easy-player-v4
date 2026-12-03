@@ -31,6 +31,8 @@ import AddSongsToPlaylistDialog from '@/components/songlist/AddSongsToPlaylistDi
 import AlbumArtworkBackground from '@/components/player/AlbumArtworkBackground.vue'
 import LiquidBackground from '@/components/background/player/LiquidBackground.vue'
 import MeshFlowBackground from '@/components/background/player/MeshFlowBackground.vue'
+import FrostedGlassBackground from '@/components/background/player/FrostedGlassBackground.vue'
+import VinylNoirBackground from '@/components/background/player/VinylNoirBackground.vue'
 import ParticleFlowBackground from '@/components/background/player/ParticleFlowBackground.vue'
 import AmbientBubbleCanvas from '@/components/background/player/AmbientBubbleCanvas.vue'
 import PlayerCover from '@/components/player/PlayerCover.vue'
@@ -512,7 +514,12 @@ const desiredBackground = computed<PanelBackground | null>(() => {
     const source = backgroundSource.value
     return source ? { key: source, kind, source } : null
   }
-  if (!paletteReady.value && kind !== PlayerBgType.CHEER && kind !== PlayerBgType.PARTICLES)
+  if (
+    !paletteReady.value &&
+    kind !== PlayerBgType.CHEER &&
+    kind !== PlayerBgType.PARTICLES &&
+    kind !== PlayerBgType.VINYL_NOIR
+  )
     return null
   return { key: kind, kind }
 })
@@ -778,6 +785,31 @@ function changeLyricsOffset(event: WheelEvent): void {
           :energy="rhythmAmount"
           :beat-sequence="player.audioAnalysis.beatSequence"
           :intensity="ambientIntensity"
+          @ready="backgroundReady(layer)"
+        />
+        <FrostedGlassBackground
+          v-else-if="layer.kind === PlayerBgType.FROSTED_GLASS"
+          :settings="ui.playerFrostedGlassSettings"
+          :cover-src="coverFailed ? null : displayedCoverUrl"
+          :primary="coverColors.primary"
+          :secondary="coverColors.secondary"
+          :tertiary="coverColors.tertiary"
+          :active="
+            effectivePlayerBackground === PlayerBgType.FROSTED_GLASS &&
+            ui.showPlayer &&
+            isPanelVisible
+          "
+          :reduced-motion="ui.reduceMotion || player.rhythmVisualConfig.reducedMotion"
+          :energy="shouldAnimate ? liquidBass * player.rhythmVisualConfig.intensity : 0"
+          @ready="backgroundReady(layer)"
+        />
+        <VinylNoirBackground
+          v-else-if="layer.kind === PlayerBgType.VINYL_NOIR"
+          :active="
+            effectivePlayerBackground === PlayerBgType.VINYL_NOIR && ui.showPlayer && isPanelVisible
+          "
+          :playing="player.isPlaying"
+          :reduced-motion="ui.reduceMotion || player.rhythmVisualConfig.reducedMotion"
           @ready="backgroundReady(layer)"
         />
         <MeshFlowBackground

@@ -18,6 +18,8 @@ export enum PlayerBgType {
   ALBUM = 'album',
   AMBIENT = 'ambient',
   LIQUID = 'liquid',
+  FROSTED_GLASS = 'frosted-glass',
+  VINYL_NOIR = 'vinyl-noir',
   MESH = 'mesh',
   PARTICLES = 'particles',
   CHEER = 'cheer'
@@ -27,6 +29,8 @@ export const PLAYER_BG_TYPES = [
   PlayerBgType.ALBUM,
   PlayerBgType.AMBIENT,
   PlayerBgType.LIQUID,
+  PlayerBgType.FROSTED_GLASS,
+  PlayerBgType.VINYL_NOIR,
   PlayerBgType.MESH,
   PlayerBgType.PARTICLES,
   PlayerBgType.CHEER
@@ -95,6 +99,46 @@ export function resolvePlayerCheerLights(value: unknown): PlayerCheerLights {
     density: percent('density'),
     uniformity: percent('uniformity'),
     brightness: percent('brightness', MAX_PLAYER_CHEER_BRIGHTNESS)
+  }
+}
+
+export const PLAYER_FROSTED_GLASS_RANGES = {
+  brightness: { min: 50, max: 150 },
+  frost: { min: 0, max: 150 },
+  emboss: { min: 0, max: 150 },
+  wire: { min: 0, max: 150 },
+  disturbance: { min: 0, max: 150 },
+  speed: { min: 0, max: 200 }
+} as const
+
+export type PlayerFrostedGlassSettings = Record<keyof typeof PLAYER_FROSTED_GLASS_RANGES, number>
+
+export const DEFAULT_PLAYER_FROSTED_GLASS_SETTINGS: Readonly<PlayerFrostedGlassSettings> = {
+  brightness: 100,
+  frost: 100,
+  emboss: 100,
+  wire: 100,
+  disturbance: 100,
+  speed: 100
+}
+
+export function resolvePlayerFrostedGlassSettings(value: unknown): PlayerFrostedGlassSettings {
+  const settings =
+    value && typeof value === 'object' ? (value as Partial<PlayerFrostedGlassSettings>) : {}
+  const percent = (key: keyof PlayerFrostedGlassSettings): number => {
+    const amount = settings[key]
+    const { min, max } = PLAYER_FROSTED_GLASS_RANGES[key]
+    return typeof amount === 'number' && Number.isFinite(amount)
+      ? Math.max(min, Math.min(max, Math.round(amount)))
+      : DEFAULT_PLAYER_FROSTED_GLASS_SETTINGS[key]
+  }
+  return {
+    brightness: percent('brightness'),
+    frost: percent('frost'),
+    emboss: percent('emboss'),
+    wire: percent('wire'),
+    disturbance: percent('disturbance'),
+    speed: percent('speed')
   }
 }
 

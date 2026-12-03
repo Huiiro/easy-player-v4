@@ -1,6 +1,8 @@
 #include "audio_engine.h"
 #include "auto_mix.h"
 #include "auto_mix_preparation.h"
+#include "output_clip_guard.h"
+#include "transition_render.h"
 #include <cmath>
 #include "logger.h"
 #include <chrono>
@@ -9,6 +11,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 using namespace std::chrono_literals;
@@ -209,8 +212,9 @@ static std::vector<float> musical_signal(double bpm, int seconds, int rate = 480
     }
     return pcm;
 }
-static void save_signal(const char* path, const std::vector<float>& pcm, int rate = 48000, int channels = 2) {
+static void save_signal(const std::filesystem::path& path, const std::vector<float>& pcm, int rate = 48000, int channels = 2) {
     std::ofstream file(path, std::ios::binary);
+    CHECK(file);
     const auto word = [&](uint32_t value, int bytes) {
         for (int i = 0; i < bytes; ++i) file.put(static_cast<char>(value >> (i * 8)));
     };
@@ -218,6 +222,65 @@ static void save_signal(const char* path, const std::vector<float>& pcm, int rat
     word(16, 4); word(1, 2); word(channels, 2); word(rate, 4); word(rate * channels * 2, 4);
     word(channels * 2, 2); word(16, 2); file.write("data", 4); word(static_cast<uint32_t>(pcm.size() * 2), 4);
     for (float sample : pcm) word(static_cast<uint16_t>(static_cast<int16_t>(sample * 32767)), 2);
+    CHECK(file);
+}
+
+static std::vector<float> decode_preview(Decoder& decoder, int64_t start, int frames, int channels) {
+    CHECK(start == 0 || decoder.seek(start));
+    std::vector<float> pcm(static_cast<size_t>(frames) * channels);
+    int offset = 0;
+    while (offset < frames) {
+        const int count = decoder.decode(pcm.data() + static_cast<size_t>(offset) * channels,
+            std::min(4096, frames - offset));
+        CHECK(count >= 0);
+        if (!count) break;
+        offset += count;
+    }
+    pcm.resize(static_cast<size_t>(offset) * channels);
+    return pcm;
+}
+
+static void preview_plan_file(const char* path) {
+    std::ifstream manifest(path);
+    std::string outgoing, incoming, output;
+    CHECK(std::getline(manifest, outgoing) && std::getline(manifest, incoming) && std::getline(manifest, output));
+    double overlap_seconds = 0, trim_seconds = 0, cue_seconds = 0;
+    CHECK(manifest >> overlap_seconds >> trim_seconds >> cue_seconds);
+    CHECK(overlap_seconds >= 0 && overlap_seconds <= 12 && trim_seconds >= 0 && trim_seconds <= 20 &&
+        cue_seconds >= 0 && cue_seconds <= 20);
+    std::vector<auto_mix::TransitionGains> envelope(65);
+    for (auto& point : envelope) {
+        for (auto& gain : point) {
+            CHECK(manifest >> gain);
+            CHECK(std::isfinite(gain) && gain >= 0 && gain <= 1);
+        }
+    }
+    constexpr int rate = 48000, channels = 2, context = rate * 3;
+    const int overlap = static_cast<int>(std::llround(overlap_seconds * rate));
+    const int trim = static_cast<int>(std::llround(trim_seconds * rate));
+    Decoder old_track, new_track;
+    CHECK(old_track.open(outgoing, rate, channels) && new_track.open(incoming, rate, channels));
+    CHECK(!old_track.track_info().is_dsd && !new_track.track_info().is_dsd);
+    CHECK(old_track.total_samples() > 0 && new_track.total_samples() > 0);
+    const int needed = context + overlap + trim;
+    auto pcm = decode_preview(old_track, std::max<int64_t>(0, old_track.total_samples() - needed),
+        needed + rate, channels);
+    auto next_pcm = decode_preview(new_track, std::llround(cue_seconds * rate), overlap + context, channels);
+    CHECK(pcm.size() > static_cast<size_t>(trim) * channels && !next_pcm.empty());
+    pcm.resize(pcm.size() - static_cast<size_t>(trim) * channels);
+    const auto overlap_samples = static_cast<size_t>(overlap) * channels;
+    CHECK(pcm.size() >= overlap_samples && next_pcm.size() >= overlap_samples);
+    const auto handoff_frame = pcm.size() / channels;
+    if (overlap) auto_mix::render_transition(pcm.data() + pcm.size() - overlap_samples,
+        next_pcm.data(), overlap, channels, rate, envelope);
+    pcm.insert(pcm.end(), next_pcm.begin() + overlap_samples, next_pcm.end());
+    const auto stats = OutputClipGuard::process(pcm.data(), static_cast<int>(pcm.size() / channels), channels);
+    save_signal(std::filesystem::u8path(output), pcm, rate, channels);
+    std::cout << "{\"guardedFrames\":" << stats.limited_frames
+        << ",\"maxReductionDb\":" << stats.max_reduction_db
+        << ",\"transitionStartSeconds\":" << static_cast<double>(handoff_frame - overlap) / rate
+        << ",\"handoffSeconds\":" << static_cast<double>(handoff_frame) / rate
+        << ",\"seconds\":" << static_cast<double>(pcm.size()) / (rate * channels) << "}\n";
 }
 static auto_mix::MusicalProfile profile(const std::vector<float>& pcm, int rate = 48000) {
     auto_mix::MusicalAnalyzer analyzer(rate, 2);
@@ -447,12 +510,41 @@ static void audible_overlap_regression() {
 }
 
 
-static void preserve_voice_band() {
+static void preserve_quiet_outro() {
+    constexpr int rate = 48000;
+    std::vector<float> pcm(rate * 10 * 2);
+    for (int i = 0; i < rate * 10; ++i) {
+        const bool loud = i < rate * 7;
+        const double frequency = loud ? 220 : 660;
+        const double level = loud ? 0.35 : 0.04;
+        pcm[i * 2] = pcm[i * 2 + 1] = static_cast<float>(level * std::sin(i * frequency * 6.28318530718 / rate));
+    }
+    save_signal("quiet-outro.wav", pcm);
+    wave("quiet-outro-next.wav", 12, 0, 1760);
+    std::atomic<bool> tail_preserved{false};
+    Logger::instance().set_callback([&](LogLevel, const std::string& message) {
+        if (message.find("Auto crossfade plan:") != std::string::npos)
+            tail_preserved = message.find(", end=10000ms") != std::string::npos;
+    });
+    {
+        AudioEngine engine(std::make_shared<FakeFactory>());
+        auto config = engine.transition_config();
+        config.crossfade_enabled = config.crossfade_auto = true;
+        config.crossfade_ms = 5000;
+        CHECK(engine.set_transition_config(config));
+        CHECK(engine.open("quiet-outro.wav"));
+        CHECK(prepare_next(engine, "quiet-outro-next.wav"));
+    }
+    Logger::instance().set_callback({});
+    CHECK(tail_preserved);
+}
+
+static void preserve_transition_bands() {
     // Measure each source against a full-band equal-power reference. A delayed
     // 220-2400Hz entrance used to suppress these components by over 10dB.
     constexpr int rate = 48000, frames = 9600, total = rate * 100;
-    for (double frequency : {120.0, 250.0, 500.0, 1000.0, 2000.0, 3500.0}) {
-        for (float progress : {0.12f, 0.35f, 0.65f, 0.88f}) {
+    for (double frequency : {40.0, 80.0, 120.0, 250.0, 500.0, 1000.0, 2000.0, 3500.0}) {
+        for (float progress : {0.12f, 0.35f, 0.42f, 0.58f, 0.65f, 0.88f}) {
             for (bool incoming : {false, true}) {
                 const int offset = static_cast<int>(progress * total);
                 std::vector<float> out(frames * 2, 0), in(frames * 2, 0), reference(frames * 2);
@@ -465,8 +557,7 @@ static void preserve_voice_band() {
                 }
                 auto_mix::StagedMixer mixer; mixer.reset(rate, 2);
                 mixer.process(out.data(), in.data(), frames, 2, offset, total, 1.0);
-                // Ignore filter startup; voice-band retention must hold for
-                // incoming and outgoing sources throughout the crossfade.
+                // Ignore filter startup when measuring each source's envelope.
                 const double actual = tone_amplitude(out, 4800, 4800, frequency);
                 const double expected = tone_amplitude(reference, 4800, 4800, frequency);
                 const double db = 20 * std::log10(actual / expected);
@@ -524,6 +615,15 @@ static void real_playlist_regression(const char* manifest, const char* preview =
 }
 
 
+static void write_stem_request(std::ostream& json, const AutoMixStemRequest& request) {
+    json << "{\"id\":1,\"sourcePath\":" << std::quoted(request.source_path)
+         << ",\"nextPath\":" << std::quoted(request.next_path)
+         << ",\"revision\":" << request.revision << ",\"sampleRate\":" << request.sample_rate
+         << ",\"outStartFrame\":" << request.out_start_frame << ",\"inStartFrame\":" << request.in_start_frame
+         << ",\"vocalCue\":" << (request.vocal_cue ? "true" : "false")
+         << ",\"fadeFrames\":" << request.fade_frames << ",\"channels\":" << request.channels << "}";
+}
+
 static void stem_request_file(const char* manifest, const char* output) {
     std::ifstream file(manifest); std::string outgoing, incoming;
     std::getline(file, outgoing); std::getline(file, incoming);
@@ -533,13 +633,95 @@ static void stem_request_file(const char* manifest, const char* output) {
     CHECK(engine.open(outgoing)); CHECK(prepare_next(engine, incoming));
     const auto request = engine.auto_mix_stem_request(); CHECK(request.fade_frames > 0);
     std::ofstream json(output);
-    json << "{\"id\":1,\"sourcePath\":" << std::quoted(request.source_path)
-         << ",\"nextPath\":" << std::quoted(request.next_path)
-         << ",\"revision\":" << request.revision << ",\"sampleRate\":" << request.sample_rate
-         << ",\"outStartFrame\":" << request.out_start_frame << ",\"inStartFrame\":" << request.in_start_frame
-         << ",\"vocalCue\":" << (request.vocal_cue ? "true" : "false")
-         << ",\"fadeFrames\":" << request.fade_frames << ",\"channels\":" << request.channels << "}";
+    write_stem_request(json, request);
     engine.stop();
+}
+
+static void preview_original(const char* manifest, bool request_stems, bool fixed_timing = false) {
+    std::ifstream file(manifest);
+    std::string outgoing, incoming, output, outgoing_vocals, incoming_vocals;
+    int max_ms = 0;
+    CHECK(std::getline(file, outgoing) && std::getline(file, incoming) && std::getline(file, output));
+    CHECK(file >> max_ms && max_ms >= 0 && max_ms <= 12000);
+    file.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    const bool with_vocals = std::getline(file, outgoing_vocals) && !outgoing_vocals.empty();
+    TransitionRenderDetails handoff{};
+    std::atomic<bool> handed_off{false}, ended{false};
+    auto factory = std::make_shared<FakeFactory>();
+    factory->shared->frames = 256;
+    AudioEngine engine(factory);
+    auto config = engine.transition_config();
+    config.crossfade_enabled = config.crossfade_auto = true;
+    config.crossfade_ms = max_ms;
+    config.pause_fade_enabled = false;
+    engine.set_analysis_enabled(false);
+    CHECK(engine.set_transition_config(config) && engine.open(outgoing));
+    const auto info = engine.track_info();
+    CHECK(!info.is_dsd && info.sample_rate >= 8000 && info.channels >= 1 && info.channels <= 2);
+    CHECK(prepare_next(engine, incoming));
+
+    if (request_stems) {
+        write_stem_request(std::cout, engine.auto_mix_stem_request(fixed_timing));
+        std::cout << '\n';
+        return;
+    }
+    if (with_vocals) {
+        int64_t cue = -1, outgoing_start = -1;
+        int64_t expected_length = 0, expected_out = 0, expected_in = 0;
+        CHECK(std::getline(file, incoming_vocals) && !incoming_vocals.empty());
+        CHECK(file >> cue >> outgoing_start >> expected_length >> expected_out >> expected_in);
+        const auto request = engine.auto_mix_stem_request(fixed_timing);
+        CHECK(request.fade_frames == expected_length && request.out_start_frame == expected_out &&
+            request.in_start_frame == expected_in);
+        CHECK(engine.set_auto_mix_vocals(request.revision, outgoing_vocals, incoming_vocals, cue, outgoing_start, fixed_timing));
+    }
+
+    const int rate = info.sample_rate, channels = info.channels;
+    const int64_t context = rate * 3LL;
+    const int64_t seek_start = std::max<int64_t>(0, engine.planned_transition_start_frame() - context);
+    const double seek_ms = static_cast<double>(seek_start) * 1000.0 / rate;
+    engine.set_transition_rendered_callback([&](const TransitionRenderDetails& details) {
+        handoff = details;
+        handed_off.store(true, std::memory_order_release);
+    });
+    engine.set_track_ended_callback([&](const std::string& reason, const std::string&) {
+        if (reason != "transition") ended.store(true, std::memory_order_release);
+    });
+    factory->shared->capture_output = true;
+    factory->shared->hold_output = true;
+    CHECK(engine.seek(seek_ms) && engine.play());
+    // Wait for the playback decoder's initial fill before consuming the ring.
+    const auto actual_seek = std::llround(engine.position_ms() * rate / 1000.0);
+    std::this_thread::sleep_for(40ms);
+    factory->shared->hold_output = false;
+    const auto deadline = std::chrono::steady_clock::now() + 15s;
+    while (std::chrono::steady_clock::now() < deadline && !ended.load()) {
+        if (handed_off.load(std::memory_order_acquire)) {
+            const auto wanted = handoff.outgoing_end_frame - actual_seek + std::min(context, handoff.incoming_frames_remaining);
+            if (factory->shared->rendered_frames.load() >= wanted) break;
+        }
+        std::this_thread::sleep_for(2ms);
+    }
+    const auto stats = engine.audio_analysis_snapshot(false);
+    engine.stop();
+    CHECK(handed_off.load() && handoff.vocals == with_vocals && factory->shared->opens == 1);
+    const auto length = handoff.outgoing_end_frame - actual_seek + std::min(context, handoff.incoming_frames_remaining);
+    const auto start = handoff.outgoing_start_frame - actual_seek;
+    const auto end = handoff.outgoing_end_frame - actual_seek;
+    auto& pcm = factory->shared->captured;
+    CHECK(start >= 0 && end >= start && static_cast<int64_t>(pcm.size() / channels) >= length);
+    pcm.resize(static_cast<size_t>(length) * channels);
+    save_signal(std::filesystem::u8path(output), pcm, rate, channels);
+    const int64_t source_frames = std::llround(info.duration_ms * rate / 1000.0);
+    std::cout << "{\"guardedFrames\":" << stats.clip_guard_limited_frames
+        << ",\"maxReductionDb\":" << stats.clip_guard_reduction_db
+        << ",\"transitionStartSeconds\":" << static_cast<double>(start) / rate
+        << ",\"handoffSeconds\":" << static_cast<double>(end) / rate
+        << ",\"seconds\":" << static_cast<double>(length) / rate
+        << ",\"outgoingTrim\":" << static_cast<double>(std::max<int64_t>(0, source_frames - handoff.outgoing_end_frame)) / rate
+        << ",\"incomingStart\":" << static_cast<double>(handoff.incoming_start_frame) / rate
+        << ",\"mode\":\"" << (handoff.adaptive ? "auto" : end > start ? "fixed" : "gapless") << "\""
+        << ",\"vocals\":" << (handoff.vocals ? "true" : "false") << "}\n";
 }
 static void vocal_protection_regression() {
     constexpr int rate = 48000, frames = rate * 5;
@@ -586,6 +768,12 @@ static void vocal_protection_regression() {
     CHECK(!engine.set_auto_mix_vocals(request.revision, "unused", "unused", request.in_start_frame + rate));
     config.vocal_cue_enabled = true;
     CHECK(engine.set_transition_config(config)); wait_for_mix_plan(engine); request = engine.auto_mix_stem_request(); CHECK(request.vocal_cue);
+    const auto fixed = engine.auto_mix_stem_request(true);
+    CHECK(!fixed.vocal_cue && fixed.out_start_frame == engine.planned_transition_start_frame());
+    CHECK(!engine.set_auto_mix_vocals(fixed.revision, "unused", "unused",
+        fixed.in_start_frame, fixed.out_start_frame - 1, true));
+    CHECK(!engine.set_auto_mix_vocals(fixed.revision, "unused", "unused",
+        fixed.in_start_frame + 1, fixed.out_start_frame, true));
     std::vector<float> silence(static_cast<size_t>(request.fade_frames) * request.channels, 0);
     save_signal("vocal-silent-stem.wav", silence, request.sample_rate, request.channels);
     CHECK(!engine.set_auto_mix_vocals(request.revision + 1, "vocal-silent-stem.wav", "vocal-silent-stem.wav"));
@@ -717,12 +905,18 @@ static void playback_speed_mix_regression() {
 
 int main(int argc, char** argv) {
     try {
+        if (argc == 3 && std::string(argv[1]) == "--preview-plan") { preview_plan_file(argv[2]); return 0; }
+        if (argc == 3 && std::string(argv[1]) == "--preview-original") { preview_original(argv[2], false); return 0; }
+        if (argc == 3 && std::string(argv[1]) == "--request-original-stems") { preview_original(argv[2], true); return 0; }
+        if (argc == 3 && std::string(argv[1]) == "--preview-original-fixed") { preview_original(argv[2], false, true); return 0; }
+        if (argc == 3 && std::string(argv[1]) == "--request-original-stems-fixed") { preview_original(argv[2], true, true); return 0; }
         if (argc == 4 && std::string(argv[1]) == "--stem-request") { stem_request_file(argv[2], argv[3]); return 0; }
         if (argc >= 2) { real_playlist_regression(argv[1], argc >= 3 ? argv[2] : nullptr, argc >= 4 ? argv[3] : nullptr); return 0; }
         playback_speed_mix_regression();
         background_plan_and_cache_regression();
         vocal_protection_regression();
-        preserve_voice_band();
+        preserve_quiet_outro();
+        preserve_transition_bands();
         audible_overlap_regression();
         normalized_decoder();
         cross_format_continuity(48000, 44100, 1, 24);

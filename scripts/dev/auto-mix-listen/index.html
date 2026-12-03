@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; media-src blob:"
+    />
+    <title>Auto Mix 试听评估</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script defer src="./charts.js"></script>
+    <script defer src="./renderer.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Auto Mix <span>试听评估</span></h1>
+        <p>拖入两首歌，听听它们怎么接在一起。</p>
+      </header>
+
+      <form id="setup">
+        <section id="drop-area" aria-label="待评估的曲目">
+          <div class="section-heading">
+            <h2>曲目顺序</h2>
+            <button id="choose-both" class="quiet-button" type="button">选择两首音频</button>
+          </div>
+          <div class="track-pair">
+            <button type="button" class="track-slot" data-slot="0">
+              <span class="track-role">上一首 · 淡出</span>
+              <strong>拖入或选择音频</strong>
+            </button>
+            <button
+              id="swap"
+              class="swap-button"
+              type="button"
+              aria-label="交换曲目顺序"
+              title="交换曲目顺序"
+              disabled
+            >
+              ⇄
+            </button>
+            <button type="button" class="track-slot" data-slot="1">
+              <span class="track-role">下一首 · 接入</span>
+              <strong>拖入或选择音频</strong>
+            </button>
+          </div>
+        </section>
+        <input
+          id="audio-files"
+          type="file"
+          accept="audio/*,.flac,.m4a,.ape,.tta,.opus,.wv,.aiff,.wma"
+          multiple
+          hidden
+        />
+        <div class="generate-bar">
+          <label for="max-overlap"
+            >重叠上限
+            <input id="max-overlap" type="number" min="0" max="12" step="0.1" value="5" required />
+            秒</label
+          >
+          <label class="compare-toggle" for="compare-vocals">
+            人声分轨对照
+            <select id="compare-vocals">
+              <option value="automatic" selected>播放器自动选点</option>
+              <option value="fixed">固定原版切入点</option>
+              <option value="off">关闭</option>
+            </select>
+          </label>
+          <button id="generate" class="primary-button" type="submit" disabled>生成试听</button>
+        </div>
+      </form>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+
+      <section id="results" aria-label="试听结果" hidden>
+        <div class="section-heading results-heading">
+          <div>
+            <h2>过渡试听</h2>
+            <p id="compatibility"></p>
+          </div>
+          <div class="result-actions">
+            <button id="show-analysis" class="quiet-button" type="button">图表与评分</button>
+            <button id="show-output" class="quiet-button" type="button">打开试听目录</button>
+          </div>
+        </div>
+        <div class="result-grid">
+          <div class="candidates">
+            <h3>候选方案</h3>
+            <ul id="candidate-list"></ul>
+            <div id="original-comparisons" hidden>
+              <h3>原生对照</h3>
+              <ul id="original-list"></ul>
+            </div>
+          </div>
+          <div class="listening">
+            <div class="player-card">
+              <span id="active-label" class="player-label">当前试听</span>
+              <h3 id="active-title"></h3>
+              <p id="active-details"></p>
+              <audio
+                id="candidate-audio"
+                controls
+                preload="metadata"
+                aria-label="当前候选方案"
+              ></audio>
+            </div>
+            <div id="baseline-card" class="player-card">
+              <span class="player-label">对照片段</span>
+              <select id="comparison-target" aria-label="选择对照方案"></select>
+              <audio id="baseline-audio" controls preload="metadata" aria-label="对照方案"></audio>
+            </div>
+            <p id="decision"></p>
+          </div>
+        </div>
+        <section id="analysis" class="analysis-grid" aria-label="波形、频谱和评分" tabindex="-1">
+          <div id="signal-chart" class="analysis-card" data-ready="false">
+            <h3>试听信号</h3>
+            <p id="signal-status" role="status">正在生成图表…</p>
+            <div class="signal-plots">
+              <figure>
+                <figcaption>波形图 <span>左 / 右声道</span></figcaption>
+                <div class="plot">
+                  <canvas id="waveform" role="img" aria-label="试听 WAV 的双声道波形图"></canvas>
+                  <div class="plot-overlay" aria-hidden="true">
+                    <span class="plot-cursor"></span>
+                  </div>
+                </div>
+              </figure>
+              <figure>
+                <figcaption>频谱图 <span>时间 × 频率（Hz）</span></figcaption>
+                <div class="plot">
+                  <canvas id="spectrogram" role="img" aria-label="试听 WAV 的时频谱图"></canvas>
+                  <div class="plot-overlay" aria-hidden="true">
+                    <span class="plot-cursor"></span>
+                  </div>
+                </div>
+              </figure>
+              <div class="chart-key">
+                <span><i class="overlap-key"></i>重叠段</span>
+                <span><i class="handoff-key"></i>交接点</span>
+                <span class="spectrum-key">−80 <i></i> 0 dBFS</span>
+              </div>
+            </div>
+          </div>
+          <div class="analysis-card">
+            <div id="score-estimate">
+              <div class="section-heading">
+                <h3>过渡评分明细</h3>
+                <strong id="score-total"></strong>
+              </div>
+              <p id="score-summary"></p>
+              <table class="score-table">
+                <thead>
+                  <tr>
+                    <th scope="col">评分项</th>
+                    <th scope="col">风险</th>
+                    <th scope="col">扣分 / 上限</th>
+                  </tr>
+                </thead>
+                <tbody id="score-breakdown"></tbody>
+              </table>
+            </div>
+            <section class="measurements">
+              <h3>WAV 实测</h3>
+              <dl>
+                <dt>采样峰值</dt>
+                <dd id="measurement-peak">—</dd>
+                <dt title="以交接点前后各 3 秒为测量范围">交接段 RMS</dt>
+                <dd id="measurement-rms">—</dd>
+                <dt title="交接点前后各 3 秒内，50 ms RMS 窗连续低于 −50 dBFS 的最长时长">
+                  最长近静音
+                </dt>
+                <dd id="measurement-quiet">—</dd>
+                <dt>峰值保护</dt>
+                <dd id="measurement-guard">—</dd>
+              </dl>
+            </section>
+          </div>
+        </section>
+      </section>
+    </main>
+  </body>
+</html>

@@ -8,18 +8,28 @@ import {
   createArenaOcclusion,
   createCrowdSilhouettes,
   drawBowl,
-  drawCrowd
+  drawCrowdBodies,
+  drawCrowdLights,
+  projectCrowd,
+  sampleCrowd
 } from './stageArena'
-import { StageDirector, stageProjection, type WorldPoint } from './stageCamera'
+import { StageDirector, stageProjection, type CameraPose, type Project } from './stageCamera'
 import { CheerBeatClock, createLightstickAtlas } from './stageCheer'
 import { createLightTextures, drawStageLighting } from './stageLighting'
 import { StageMusic, type StageAudioSample } from './stageMusic'
-import { combineSpriteOcclusion, createStageOcclusion } from './stageOcclusion'
+import {
+  combineSpriteOcclusion,
+  createStageOcclusion,
+  type SpriteOcclusion
+} from './stageOcclusion'
 import { createCheerPalette, type CheerPalette } from './stagePalette'
 import { drawArenaShell, drawEquipment, drawStage, drawStageScreens } from './stageScenery'
 import { drawWingArtwork, glow } from './stageVideoWall'
 
-const FRAME_INTERVAL = 1000 / 30
+const FRAME_INTERVAL = 1000 / 24
+const PIXEL_BUDGET = 720_000
+const STAND_LIGHT_LIMIT = 960
+const FLOOR_LIGHT_LIMIT = 980
 type Context = CanvasRenderingContext2D
 
 interface CheerDesign {
@@ -29,14 +39,14 @@ interface CheerDesign {
   silhouettes: HTMLCanvasElement[]
 }
 
-const crowdSpill: readonly WorldPoint[] = [
-  [-38, 3, -49],
-  [38, 3, -48],
-  [-6, 4, -70],
-  [58, 16, -49],
-  [-57, 16, -49],
-  [0, 27, -71]
-]
+interface StageView {
+  pose: CameraPose
+  project: Project
+  bowlOcclusion: SpriteOcclusion
+  floorOcclusion: SpriteOcclusion
+  standLights: ReturnType<typeof sampleCrowd>
+  floorLights: ReturnType<typeof sampleCrowd>
+}
 
 function layer(width: number, height: number): Context {
   const canvas = document.createElement('canvas')
@@ -70,7 +80,12 @@ export class StageRenderer {
   private readonly music = new StageMusic()
   private readonly cheerClock = new CheerBeatClock()
   private readonly wing = layer(192, 204)
+  private readonly backdrop = layer(0, 0)
+  private readonly scenery = layer(0, 0)
+  private readonly foreground = layer(0, 0)
   private arena: ReturnType<typeof createArenaGeometry> | undefined = createArenaGeometry()
+  private view?: StageView
+  private sceneryDirty = true
   private cheerDesign?: CheerDesign
   private active = false
   private frame: number | undefined
@@ -93,9 +108,13 @@ export class StageRenderer {
     const width = canvas.clientWidth
     const height = canvas.clientHeight
     if (!width || !height) return
-    const scale = Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(1152000 / (width * height)))
-    const pixelWidth = Math.max(1, Math.round(width * scale))
-    const pixelHeight = Math.max(1, Math.round(height * scale))
+    const scale = Math.min(
+      window.devicePixelRatio || 1,
+      1.25,
+      Math.sqrt(PIXEL_BUDGET / (width * height))
+    )
+    const pixelWidth = Math.max(1, Math.floor(width * scale))
+    const pixelHeight = Math.max(1, Math.floor(height * scale))
     if (
       width === this.width &&
       height === this.height &&
@@ -105,15 +124,19 @@ export class StageRenderer {
       return
     this.width = width
     this.height = height
-    if (canvas.width !== pixelWidth) canvas.width = pixelWidth
-    if (canvas.height !== pixelHeight) canvas.height = pixelHeight
-    this.ctx.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0)
+    for (const context of [this.ctx, this.backdrop, this.scenery, this.foreground]) {
+      if (context.canvas.width !== pixelWidth) context.canvas.width = pixelWidth
+      if (context.canvas.height !== pixelHeight) context.canvas.height = pixelHeight
+      context.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0)
+    }
+    this.view = undefined
     this.requestDraw()
   }
 
   setArtwork(artwork?: HTMLImageElement): void {
     if (!this.cheerDesign) return
     drawWingArtwork(this.wing, artwork)
+    this.sceneryDirty = true
     this.requestDraw()
   }
 
@@ -129,6 +152,7 @@ export class StageRenderer {
       this.cheerDesign = createCheerDesign(colors)
       this.cheerColors = colors
       releaseCheerDesign(previous)
+      this.view = undefined
     }
     this.requestDraw()
   }
@@ -163,7 +187,8 @@ export class StageRenderer {
     releaseCheerDesign(this.cheerDesign)
     this.cheerDesign = undefined
     this.arena = undefined
-    for (const canvas of [this.ctx.canvas, this.wing.canvas]) {
+    this.view = undefined
+    for (const { canvas } of [this.ctx, this.wing, this.backdrop, this.scenery, this.foreground]) {
       canvas.width = 0
       canvas.height = 0
     }
@@ -195,6 +220,44 @@ export class StageRenderer {
     this.requestDraw()
   }
 
+  private prepareView(
+    pose: CameraPose,
+    arena: ReturnType<typeof createArenaGeometry>,
+    { palettes, silhouettes }: CheerDesign
+  ): StageView {
+    const { width, height, backdrop, foreground } = this
+    const atmosphere = palettes[0]
+    const project = stageProjection(pose, width, height)
+    const bowlOcclusion = createArenaOcclusion(arena, project, width, height)
+    const floorOcclusion = combineSpriteOcclusion(
+      createStageOcclusion(project, pose.eye, [width, height]),
+      bowlOcclusion
+    )
+    const standCrowd = projectCrowd(arena, project, width, height, false)
+    const floorCrowd = projectCrowd(arena, project, width, height, true)
+
+    const sky = backdrop.createLinearGradient(0, 0, 0, height)
+    sky.addColorStop(0, atmosphere.shade('#070508'))
+    sky.addColorStop(0.55, atmosphere.shade('#171014'))
+    sky.addColorStop(1, atmosphere.shade('#10080a'))
+    backdrop.fillStyle = sky
+    backdrop.fillRect(0, 0, width, height)
+    drawArenaShell(backdrop, project, atmosphere.shade)
+    drawBowl(backdrop, arena, project, atmosphere)
+    drawCrowdBodies(backdrop, standCrowd, false, bowlOcclusion, atmosphere, silhouettes)
+    foreground.clearRect(0, 0, width, height)
+    drawCrowdBodies(foreground, floorCrowd, true, floorOcclusion, atmosphere, silhouettes)
+    this.sceneryDirty = true
+    return {
+      pose,
+      project,
+      bowlOcclusion,
+      floorOcclusion,
+      standLights: sampleCrowd(standCrowd, STAND_LIGHT_LIMIT),
+      floorLights: sampleCrowd(floorCrowd, FLOOR_LIGHT_LIMIT)
+    }
+  }
+
   private draw(now: number): void {
     const { ctx, width, height, cheerDesign, arena } = this
     if (!width || !height || !cheerDesign || !arena) return
@@ -215,41 +278,22 @@ export class StageRenderer {
     }
     const { energy, low: bass } = lighting
     const pose = this.director.pose()
-    const { eye } = pose
-    const project = stageProjection(pose, width, height)
-    const bowlOcclusion = createArenaOcclusion(arena, project, width, height)
-    const floorOcclusion = combineSpriteOcclusion(
-      createStageOcclusion(project, eye, [width, height]),
-      bowlOcclusion
-    )
-    const sky = ctx.createLinearGradient(0, 0, 0, height)
-    sky.addColorStop(0, atmosphere.shade('#070508'))
-    sky.addColorStop(0.55, atmosphere.shade('#171014'))
-    sky.addColorStop(1, atmosphere.shade('#10080a'))
-    ctx.fillStyle = sky
-    ctx.fillRect(0, 0, width, height)
-    drawArenaShell(ctx, project, atmosphere.shade)
-    drawBowl(ctx, arena, project, atmosphere)
-    drawCrowd(ctx, arena, project, width, height, false, bowlOcclusion, cheer, cheer.silhouettes)
-    drawStage(ctx, project, eye, atmosphere, cue.section)
-    drawStageScreens(ctx, project, eye, this.wing.canvas)
-    drawEquipment(ctx, project, eye)
-    drawStageLighting(ctx, project, height, cheer.fixtures, lighting, 0.27)
-    drawCrowd(ctx, arena, project, width, height, true, floorOcclusion, cheer, cheer.silhouettes)
-    if (cheer.lights.density && cheer.lights.brightness) {
-      const crowdGlow =
-        (cheer.lights.density / DEFAULT_PLAYER_CHEER_LIGHTS.density) *
-        (cheer.lights.brightness / 100) *
-        (0.12 + cheer.strength * 0.12)
-      ctx.globalCompositeOperation = 'screen'
-      for (const [index, anchor] of crowdSpill.entries()) {
-        const p = project(anchor)
-        if (!p || p.x < -width * 0.2 || p.x > width * 1.2 || p.y > height * 1.16) continue
-        const tint = cheer.palettes[index % cheer.palettes.length].light
-        glow(ctx, p.x, p.y, width * 0.28, height * 0.3, tint, Math.min(1, crowdGlow))
-      }
-      ctx.globalCompositeOperation = 'source-over'
+    if (this.view?.pose !== pose) this.view = this.prepareView(pose, arena, cheerDesign)
+    const { project, bowlOcclusion, floorOcclusion, standLights, floorLights } = this.view
+    if (this.sceneryDirty) {
+      const { scenery } = this
+      scenery.clearRect(0, 0, width, height)
+      drawStage(scenery, project, pose.eye, atmosphere)
+      drawStageScreens(scenery, project, pose.eye, this.wing.canvas)
+      drawEquipment(scenery, project, pose.eye)
+      this.sceneryDirty = false
     }
+    ctx.drawImage(this.backdrop.canvas, 0, 0, width, height)
+    drawCrowdLights(ctx, standLights, project, bowlOcclusion, cheer)
+    ctx.drawImage(this.scenery.canvas, 0, 0, width, height)
+    drawStageLighting(ctx, project, height, cheer.fixtures, lighting, 0.27)
+    ctx.drawImage(this.foreground.canvas, 0, 0, width, height)
+    drawCrowdLights(ctx, floorLights, project, floorOcclusion, cheer)
     const stage = project([0, 13, 16])
     if (stage) {
       ctx.globalCompositeOperation = 'screen'

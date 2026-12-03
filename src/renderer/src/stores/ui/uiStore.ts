@@ -38,6 +38,7 @@ import {
   DEFAULT_PLAYER_CHEER_LIGHTS,
   DEFAULT_PLAYER_COVER_STYLE,
   DEFAULT_PLAYER_COVER_EFFECT,
+  DEFAULT_PLAYER_FROSTED_GLASS_SETTINGS,
   PlayerBgType,
   PlayerCoverStyle,
   PlayerCoverEffect,
@@ -50,6 +51,7 @@ import {
   resolvePlayerCheerLights,
   resolvePlayerCoverStyle,
   resolvePlayerCoverEffect,
+  resolvePlayerFrostedGlassSettings,
   TagStyle
 } from '@/constants'
 import type { LyricSource } from '@/services/lyrics'
@@ -152,6 +154,7 @@ export const UI_PREFERENCE_KEYS = [
   'playerCheerColorMode',
   'playerCheerColors',
   'playerCheerLights',
+  'playerFrostedGlassSettings',
   'playerLayout',
   'showPlayerAudioDetails',
   'showPlayerSongTags',
@@ -550,6 +553,7 @@ export const useUIStore = defineStore(
       playerCheerColorMode.value === 'mixed' ? playerCheerColors.value : [playerCheerColor.value]
     )
     const playerCheerLights = ref({ ...DEFAULT_PLAYER_CHEER_LIGHTS })
+    const playerFrostedGlassSettings = ref({ ...DEFAULT_PLAYER_FROSTED_GLASS_SETTINGS })
     const playerLayout = ref<'classic' | 'bottom'>('classic')
     const showPlayerAudioDetails = ref(true)
     const showPlayerSongTags = ref(true)
@@ -883,6 +887,7 @@ export const useUIStore = defineStore(
       setPlayerCheerColorMode(saved.playerCheerColorMode)
       setPlayerCheerColors(saved.playerCheerColors)
       setPlayerCheerLights(saved.playerCheerLights)
+      setPlayerFrostedGlassSettings(saved.playerFrostedGlassSettings)
       playerLayout.value = saved.playerLayout === 'bottom' ? 'bottom' : 'classic'
       if (typeof saved.showPlayerAudioDetails === 'boolean')
         showPlayerAudioDetails.value = saved.showPlayerAudioDetails
@@ -959,6 +964,9 @@ export const useUIStore = defineStore(
     }
     function setPlayerCheerLights(value: unknown): void {
       playerCheerLights.value = resolvePlayerCheerLights(value)
+    }
+    function setPlayerFrostedGlassSettings(value: unknown): void {
+      playerFrostedGlassSettings.value = resolvePlayerFrostedGlassSettings(value)
     }
     function setPlayerCoverStyle(value: unknown): void {
       playerCoverStyle.value = resolvePlayerCoverStyle(value)
@@ -1210,6 +1218,8 @@ export const useUIStore = defineStore(
       activePlayerCheerColors,
       playerCheerLights,
       setPlayerCheerLights,
+      playerFrostedGlassSettings,
+      setPlayerFrostedGlassSettings,
       playerLayout,
       showPlayerAudioDetails,
       showPlayerSongTags,

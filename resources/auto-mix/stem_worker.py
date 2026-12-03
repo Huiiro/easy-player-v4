@@ -39,19 +39,27 @@ def stat_key(path):
     return [str(path.resolve()), info.st_size, info.st_mtime_ns]
 
 
-def separate(path, start, seconds, cache, ffmpeg, allow_short=False):
+def separate(path, start, seconds, cache, ffmpeg, allow_short=False, reuse=None):
     import numpy as np
     import soundfile as sf
-    import torch
-    from demucs.apply import apply_model
     start, seconds = float(start), float(seconds)
     if not math.isfinite(start) or not math.isfinite(seconds) or start < 0 or not 0 < seconds <= (40 if allow_short else MAX_SECONDS):
         raise ValueError('Invalid transition region')
     path = Path(path)
     identity = stat_key(path)
-    key = hashlib.sha256(json.dumps([VERSION, MODEL, identity, start, seconds]).encode()).hexdigest()
-    output = cache / (key + '.wav')
+    if reuse is not None and reuse[0] != identity:
+        raise ValueError('Source changed during separation')
     count = round(seconds * RATE)
+    result = None
+    cache_key = [VERSION, MODEL, identity, start, seconds]
+    if reuse is not None:
+        _, region_start, voice = reuse
+        offset = round((start - region_start) * RATE)
+        if 0 <= offset and offset + count <= len(voice):
+            result = voice[offset:offset + count]
+            cache_key.extend(('slice', region_start, len(voice)))
+    key = hashlib.sha256(json.dumps(cache_key).encode()).hexdigest()
+    output = cache / (key + '.wav')
     if output.is_file():
         try:
             info = sf.info(output)
@@ -61,6 +69,26 @@ def separate(path, start, seconds, cache, ffmpeg, allow_short=False):
         except RuntimeError:
             pass
         output.unlink(missing_ok=True)
+    reused = result is not None
+    if result is None:
+        result = infer_vocal_region(path, start, seconds, count, ffmpeg, allow_short)
+    if not np.isfinite(result).all() or np.max(np.abs(result)) > 8:
+        raise ValueError('Invalid separator output')
+    if stat_key(path) != identity:
+        raise ValueError('Source changed during separation')
+    staging = output.with_name(f'{output.stem}.{os.getpid()}.part.wav')
+    try:
+        sf.write(staging, result, RATE, subtype='FLOAT')
+        staging.replace(output)
+    finally:
+        staging.unlink(missing_ok=True)
+    return str(output), reused
+
+
+def infer_vocal_region(path, start, seconds, count, ffmpeg, allow_short):
+    import numpy as np
+    import torch
+    from demucs.apply import apply_model
     # Context improves boundary separation; do not infer only a cropped word.
     context_start = max(0, start - 3)
     prefix = round((start - context_start) * RATE)
@@ -71,7 +99,7 @@ def separate(path, start, seconds, cache, ffmpeg, allow_short=False):
                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if process.returncode:
         raise RuntimeError('Could not decode transition region: ' + process.stderr.decode('utf-8', 'replace')[-500:])
-    pcm = np.frombuffer(process.stdout, dtype='<f4').copy()
+    pcm = np.frombuffer(process.stdout, dtype='<f4')
     if allow_short:
         count = min(count, pcm.size // 2 - prefix)
     if pcm.size % 2 or count <= 0 or pcm.size < (prefix + count) * 2 or not np.isfinite(pcm).all():
@@ -85,15 +113,7 @@ def separate(path, start, seconds, cache, ffmpeg, allow_short=False):
         estimates = apply_model(net, normalized[None], device='cpu', shifts=0,
                                 split=True, overlap=0.25, progress=False, num_workers=0)[0]
         vocal = estimates[net.sources.index('vocals')] * deviation
-    result = vocal[:, prefix:prefix + count].T.contiguous().numpy()
-    if not np.isfinite(result).all() or np.max(np.abs(result)) > 8:
-        raise ValueError('Invalid separator output')
-    if stat_key(path) != identity:
-        raise ValueError('Source changed during separation')
-    staging = output.with_suffix('.part.wav')
-    sf.write(staging, result, RATE, subtype='FLOAT')
-    staging.replace(output)
-    return str(output), False
+    return vocal[:, prefix:prefix + count].T.contiguous().numpy()
 
 
 def prune(cache, keep):
@@ -136,21 +156,36 @@ def decode_region(path, start, seconds, ffmpeg):
     return np.frombuffer(decoded.stdout, dtype='<f4').reshape(-1, 2)
 
 
+def block_rms(pcm):
+    import numpy as np
+    hop = RATE // 10
+    samples = len(pcm) // hop * hop
+    blocks = pcm[:samples].reshape(-1, hop, 2)
+    return np.sqrt(np.mean(blocks * blocks, axis=(1, 2)))
+
+
+def tail_needs_analysis(mixed):
+    import numpy as np
+    if len(mixed) < 10:
+        return False
+    peak = float(mixed.max())
+    if peak < 0.003 or float(np.mean(mixed[-5:])) >= peak * 0.4:
+        return False
+    # A quiet sustained passage can follow a loud chorus. The median tolerates
+    # the short silence guard already present at the end of the region.
+    return float(np.median(mixed[-5:])) < max(0.003, float(np.mean(mixed[-10:-5])) * 0.8)
+
+
 def covered_tail_end(vocals, mixture):
     """Keep the last sustained voice or useful bed, rather than a depleted fade."""
     import numpy as np
-    hop = RATE // 10
     count = min(len(vocals), len(mixture))
-    blocks = count // hop
-    if blocks < 10:
+    mixed = block_rms(mixture[:count])
+    blocks = len(mixed)
+    if not tail_needs_analysis(mixed):
         return count / RATE
-    v = vocals[:blocks * hop].reshape(blocks, hop, 2)
-    m = mixture[:blocks * hop].reshape(blocks, hop, 2)
-    levels = np.sqrt(np.mean(v * v, axis=(1, 2)))
-    mixed = np.sqrt(np.mean(m * m, axis=(1, 2)))
+    levels = block_rms(vocals[:count])
     peak = float(mixed.max())
-    if peak < 0.003 or float(np.mean(mixed[-5:])) >= peak * 0.4:
-        return count / RATE
     energy = np.flatnonzero(mixed >= max(0.003, peak * 0.30))
     threshold = max(0.0025, min(float(levels.max()) * 0.04, 0.006))
     active = (levels >= threshold) & (levels >= mixed * 0.10)
@@ -169,13 +204,18 @@ def covered_tail_end(vocals, mixture):
 
 def outgoing_entry(request, duration, cache, ffmpeg):
     import soundfile as sf
+    path = Path(request['sourcePath'])
+    identity = stat_key(path)
     original = request['outStartFrame'] / request['sampleRate']
     natural_end = original + duration
     analysis_start = max(0.0, natural_end - MAX_SECONDS)
-    analysis, cached = separate(request['sourcePath'], analysis_start,
-                                natural_end - analysis_start, cache, ffmpeg)
+    analysis_seconds = natural_end - analysis_start
+    mixture = decode_region(path, analysis_start, analysis_seconds, ffmpeg)
+    if not tail_needs_analysis(block_rms(mixture)):
+        out, cached = separate(path, original, duration, cache, ffmpeg)
+        return request['outStartFrame'], out, cached
+    analysis, cached = separate(path, analysis_start, analysis_seconds, cache, ffmpeg)
     voice, _ = sf.read(analysis, dtype='float32', always_2d=True)
-    mixture = decode_region(request['sourcePath'], analysis_start, len(voice) / RATE, ffmpeg)
     end = analysis_start + covered_tail_end(voice, mixture)
     # Keep the overlap intact and bound the removable fade to eight seconds.
     end = max(duration, natural_end - 8, end)
@@ -183,7 +223,8 @@ def outgoing_entry(request, duration, cache, ffmpeg):
         end = natural_end
     start_frame = round((end - duration) * request['sampleRate'])
     start = start_frame / request['sampleRate']
-    out, out_cached = separate(request['sourcePath'], start, duration, cache, ffmpeg)
+    out, out_cached = separate(path, start, duration, cache, ffmpeg,
+                               reuse=(identity, analysis_start, voice))
     return start_frame, out, cached and out_cached
 
 
@@ -191,35 +232,45 @@ def incoming_entry(request, duration, cache, ffmpeg):
     import soundfile as sf
     original = request['inStartFrame'] / request['sampleRate']
     if not request.get('vocalCue', True):
-        return original, True
-    analysis, analysis_cached = separate(request['nextPath'], original, 40, cache, ffmpeg, allow_short=True)
+        return original, True, None
+    path = Path(request['nextPath'])
+    identity = stat_key(path)
+    analysis, analysis_cached = separate(path, original, 40, cache, ffmpeg, allow_short=True)
     voice, _ = sf.read(analysis, dtype='float32', always_2d=True)
-    mixture = decode_region(request['nextPath'], original, len(voice) / RATE, ffmpeg)
+    mixture = decode_region(path, original, len(voice) / RATE, ffmpeg)
+    reuse = (identity, original, voice)
     first = detect_vocal_entry(voice, mixture)
     if first is None:
-        return original, analysis_cached
+        return original, analysis_cached, reuse
     # Let the next vocal arrive around the outgoing tail's release, preserving
     # a short musical lead-in instead of cutting on the first consonant.
     lead_in = min(3.0, max(1.0, duration * 0.65))
     skip = max(0.0, first - lead_in)
     if skip < 1.0 or skip + duration + 0.1 > len(voice) / RATE:
-        return original, analysis_cached
-    return original + skip, analysis_cached
+        return original, analysis_cached, reuse
+    return original + skip, analysis_cached, reuse
 
 
 def run(request, cache, ffmpeg):
     started = time.monotonic()
-    duration = request['fadeFrames'] / request['sampleRate']
-    out_frame, out, out_cached = outgoing_entry(request, duration, cache, ffmpeg)
-    cue, analysis_cached = incoming_entry(request, duration, cache, ffmpeg)
-    cue_frame = round(cue * request['sampleRate'])
-    cue = cue_frame / request['sampleRate']
-    inc, in_cached = separate(request['nextPath'], cue, duration, cache, ffmpeg)
+    rate = request['sampleRate']
+    duration = request['fadeFrames'] / rate
+    reuse = None
+    if request.get('fixedTiming', False):
+        out_frame = request['outStartFrame']
+        cue_frame = request['inStartFrame']
+        out, out_cached = separate(request['sourcePath'], out_frame / rate, duration, cache, ffmpeg)
+        analysis_cached = True
+    else:
+        out_frame, out, out_cached = outgoing_entry(request, duration, cache, ffmpeg)
+        cue, analysis_cached, reuse = incoming_entry(request, duration, cache, ffmpeg)
+        cue_frame = round(cue * rate)
+    inc, in_cached = separate(request['nextPath'], cue_frame / rate, duration, cache, ffmpeg, reuse=reuse)
     prune(cache, {out, inc})
     return {'id': request.get('id'), 'ok': True, 'outVocals': out, 'inVocals': inc,
             'cueStartFrame': cue_frame, 'outStartFrame': out_frame,
-            'trimmedTailSeconds': round((request['outStartFrame'] - out_frame) / request['sampleRate'], 2),
-            'skippedSeconds': round(cue - request['inStartFrame'] / request['sampleRate'], 2),
+            'trimmedTailSeconds': round((request['outStartFrame'] - out_frame) / rate, 2),
+            'skippedSeconds': round((cue_frame - request['inStartFrame']) / rate, 2),
             'cached': out_cached and in_cached and analysis_cached, 'seconds': round(time.monotonic() - started, 2)}
 
 

@@ -80,12 +80,19 @@ const lineRefs = ref<HTMLElement[]>([])
 const isUserScrolling = ref(false)
 const scrollSpring = new LyricSpring()
 const rowSprings = new Map<number, LyricSpring>()
+const rowOffsets = new Map<HTMLElement, number>()
 let rowMotionStartedAt = 0
 let rowTarget = Number.NaN
 let rowFocus = -1
 let motionRaf = 0
 let motionTime = 0
 let expectedScroll = 0
+let visualScroll = 0
+let trackOffset = 0
+let scrollLimit = 0
+let scrollRebaseDistance = 0
+let paddedViewportHeight = 0
+let paddedAnchor = -1
 let resizeObserver: ResizeObserver | undefined
 let lineVisibilityObserver: IntersectionObserver | undefined
 const visibleLineIndices = shallowRef(new Set<number>())
@@ -102,22 +109,24 @@ function observeVisibleLines(): void {
   lineVisibilityObserver = new IntersectionObserver(
     (entries) => {
       const visible = new Set(visibleLineIndices.value)
+      let changed = false
       for (const entry of entries) {
         const index = indices.get(entry.target)
-        if (index === undefined) continue
+        if (index === undefined || entry.isIntersecting === visible.has(index)) continue
+        changed = true
         const element = entry.target as HTMLElement
         if (entry.isIntersecting) {
           visible.add(index)
           const spring = rowSprings.get(index)
-          const offset = motionRaf && spring ? expectedScroll - spring.position : 0
-          element.style.setProperty('--scroll-y', `${offset}px`)
+          const offset = motionRaf && spring ? visualScroll - spring.position : 0
+          setRowOffset(element, offset)
         } else {
           visible.delete(index)
           rowSprings.delete(index)
-          element.style.removeProperty('--scroll-y')
+          setRowOffset(element, 0)
         }
       }
-      visibleLineIndices.value = visible
+      if (changed) visibleLineIndices.value = visible
     },
     { root: viewport, rootMargin: '300px 0px' }
   )
@@ -238,7 +247,7 @@ async function load(): Promise<void> {
   currentIndex.value = 0
   activeIndices.value = [0]
   sweepIndices.value = [0]
-  rowSprings.clear()
+  clearRowMotion()
   rowTarget = Number.NaN
   lyrics.value = []
   source.value = null
@@ -279,15 +288,42 @@ const requestSnapToCurrent = (): void => {
   if (snapRaf) cancelAnimationFrame(snapRaf)
   snapRaf = requestAnimationFrame(() => {
     snapRaf = 0
-    if (!isUnmounted) snapToCurrent()
+    if (!isUnmounted && !document.hidden) snapToCurrent()
   })
 }
 
 // AMLL-inspired separation of layout targets, per-line springs and manual scrolling.
-// Native scrolling retains keyboard/touch support; row offsets provide the trailing wave.
-function stopMotion(): void {
+// Commit the visual position before native wheel, keyboard or touch scrolling takes over.
+function stopMotion(commit = false): void {
+  if (commit && motionRaf) writeScroll(visualScroll)
   cancelAnimationFrame(motionRaf)
   motionRaf = 0
+  setTrackOffset(0)
+}
+
+function setTrackOffset(offset: number): void {
+  if (offset === trackOffset) return
+  trackOffset = offset
+  const track = trackRef.value
+  if (track) track.style.transform = offset ? `translateY(${offset}px)` : ''
+}
+
+function setRowOffset(element: HTMLElement, offset: number): void {
+  const rounded = Math.round(offset * 8) / 8
+  if (rounded === (rowOffsets.get(element) ?? 0)) return
+  if (rounded === 0) {
+    element.style.removeProperty('--scroll-y')
+    rowOffsets.delete(element)
+  } else {
+    element.style.setProperty('--scroll-y', `${rounded}px`)
+    rowOffsets.set(element, rounded)
+  }
+}
+
+function clearRowMotion(): void {
+  rowSprings.clear()
+  for (const element of rowOffsets.keys()) element.style.removeProperty('--scroll-y')
+  rowOffsets.clear()
 }
 
 function writeScroll(value: number): void {
@@ -303,12 +339,14 @@ function animateScroll(now: number): void {
   const dt = (now - motionTime) / 1000
   motionTime = now
   let moving = scrollSpring.step(dt, 9)
-  writeScroll(scrollSpring.position)
-  const scrollTop = expectedScroll
+  visualScroll = Math.max(0, Math.min(scrollLimit, scrollSpring.position))
+  // A single continuous transform drives the track. Rebase only on long jumps or at rest.
+  if (Math.abs(visualScroll - expectedScroll) >= scrollRebaseDistance) writeScroll(visualScroll)
+  setTrackOffset(expectedScroll - visualScroll)
   visibleLineIndices.value.forEach((idx) => {
     let spring = rowSprings.get(idx)
     if (!spring) {
-      spring = new LyricSpring(scrollTop)
+      spring = new LyricSpring(visualScroll)
       rowSprings.set(idx, spring)
     }
     const distance = Math.max(0, idx - currentIndex.value)
@@ -321,40 +359,47 @@ function animateScroll(now: number): void {
       moving = spring.step(dt, frequency, 0.82) || moving
     }
     const element = lineRefs.value[idx]
-    if (element) {
-      element.style.setProperty('--scroll-y', `${scrollTop - spring.position}px`)
-    }
+    if (element) setRowOffset(element, visualScroll - spring.position)
   })
+  if (!moving) {
+    writeScroll(visualScroll)
+    setTrackOffset(0)
+    clearRowMotion()
+  }
   motionRaf = moving ? requestAnimationFrame(animateScroll) : 0
 }
 
 const snapToCurrent = (): void => {
   const viewport = viewportRef.value
+  const track = trackRef.value
   const el = lineRefs.value[currentIndex.value]
-  if (!viewport || viewport.clientHeight === 0) return
-  const anchor =
-    viewport.clientHeight * (hasUntimedLyrics.value ? 0.5 : ui.playerLyricPosition / 100)
-  viewport.style.setProperty('--viewport-padding-top', `${anchor}px`)
-  viewport.style.setProperty('--viewport-padding-bottom', `${viewport.clientHeight - anchor}px`)
-  if (!el || isUserScrolling.value || hasUntimedLyrics.value) return
-  const target = Math.max(
-    0,
-    Math.min(
-      el.offsetTop - anchor + el.offsetHeight / 2,
-      viewport.scrollHeight - viewport.clientHeight
-    )
-  )
+  const viewportHeight = viewport?.clientHeight
+  if (!viewport || !viewportHeight) return
+  const anchor = viewportHeight * (hasUntimedLyrics.value ? 0.5 : ui.playerLyricPosition / 100)
+  if (paddedViewportHeight !== viewportHeight || paddedAnchor !== anchor) {
+    paddedViewportHeight = viewportHeight
+    paddedAnchor = anchor
+    viewport.style.setProperty('--viewport-padding-top', `${anchor}px`)
+    viewport.style.setProperty('--viewport-padding-bottom', `${viewportHeight - anchor}px`)
+  }
+  if (!el || !track || isUserScrolling.value || hasUntimedLyrics.value) return
+  // Native scrollHeight can include overflow from the transformed track.
+  scrollLimit = Math.max(0, track.offsetHeight - viewportHeight)
+  scrollRebaseDistance = Math.max(120, viewportHeight * 0.6)
+  const target = Math.max(0, Math.min(el.offsetTop - anchor + el.offsetHeight / 2, scrollLimit))
   if (ui.reduceMotion || !props.allowTransform) {
     stopMotion()
     writeScroll(target)
     scrollSpring.reset(target)
-    rowSprings.clear()
-    visibleLineIndices.value.forEach((idx) =>
-      lineRefs.value[idx]?.style.setProperty('--scroll-y', '0px')
-    )
+    clearRowMotion()
     return
   }
-  if (!motionRaf) scrollSpring.reset(viewport.scrollTop)
+  if (!motionRaf) {
+    expectedScroll = viewport.scrollTop
+    visualScroll = expectedScroll
+    scrollSpring.reset(visualScroll)
+    if (Math.abs(target - expectedScroll) < 0.5 && !rowSprings.size) return
+  }
   scrollSpring.target = target
   if (
     Math.abs(rowTarget - target) > 0.5 ||
@@ -373,11 +418,11 @@ const snapToCurrent = (): void => {
 
 const handleInteraction = (): void => {
   if (hasUntimedLyrics.value) return
-  stopMotion()
-  isUserScrolling.value = true
-  // Clear only the small per-line trailing displacement when native input takes over.
-  lineRefs.value.forEach((element) => element.style.setProperty('--scroll-y', '0px'))
-  rowSprings.clear()
+  if (!isUserScrolling.value) {
+    stopMotion(true)
+    isUserScrolling.value = true
+    clearRowMotion()
+  }
   if (scrollTimer) clearTimeout(scrollTimer)
   scrollTimer = setTimeout(() => {
     scrollTimer = null
@@ -388,12 +433,17 @@ const handleInteraction = (): void => {
 
 const handleScroll = (): void => {
   const viewport = viewportRef.value
-  // Wheel/touch/keyboard handlers interrupt explicitly; browser clamping during
-  // our own animation must not cancel every line spring.
+  // Also accept native scrolling initiated by focus or accessibility tools.
   if (!viewport) return
-  if (motionRaf || Math.abs(viewport.scrollTop - expectedScroll) < 1) return
+  const position = viewport.scrollTop
+  if (Math.abs(position - expectedScroll) < 1) return
+  if (motionRaf) {
+    visualScroll = Math.max(0, Math.min(scrollLimit, position - trackOffset))
+    stopMotion(true)
+  } else {
+    expectedScroll = position
+  }
   handleInteraction()
-  expectedScroll = viewport.scrollTop
 }
 
 function handleKeydown(event: KeyboardEvent): void {
@@ -678,11 +728,10 @@ watch(
         : 0
     void nextTick(() => {
       if (collapsedHeight > 0 && viewportRef.value) {
-        stopMotion()
-        writeScroll(Math.max(0, viewportRef.value.scrollTop - collapsedHeight))
-        scrollSpring.reset(viewportRef.value.scrollTop)
-        lineRefs.value.forEach((element) => element.style.setProperty('--scroll-y', '0px'))
-        rowSprings.clear()
+        stopMotion(true)
+        writeScroll(Math.max(0, expectedScroll - collapsedHeight))
+        scrollSpring.reset(expectedScroll)
+        clearRowMotion()
         rowTarget = Number.NaN
         rowFocus = -1
       }
@@ -755,6 +804,17 @@ function refreshFontLayout(): void {
   refreshSweepElements()
   scheduleSnapToCurrent()
 }
+function handleVisibilityChange(): void {
+  if (document.hidden) {
+    stopMotion(true)
+    clearRowMotion()
+    cancelAnimationFrame(sweepRaf)
+    sweepRaf = 0
+  } else {
+    updatePlayback()
+    requestSnapToCurrent()
+  }
+}
 watch(
   [() => ui.playerLyricsFontFamily, () => ui.customFontFamily, () => ui.playerLyricsFontWeight],
   () => void nextTick(refreshFontLayout),
@@ -774,7 +834,7 @@ onMounted(() => {
     passive: true
   })
   window.addEventListener('resize', handleWindowResize)
-  document.addEventListener('visibilitychange', updatePlayback)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
   document.fonts.addEventListener('loadingdone', refreshFontLayout)
   resizeObserver = new ResizeObserver(() => requestSnapToCurrent())
   if (viewport) resizeObserver.observe(viewport)
@@ -788,12 +848,13 @@ onUnmounted(() => {
   const viewport = viewportRef.value
   viewport?.removeEventListener('scroll', handleScroll)
   window.removeEventListener('resize', handleWindowResize)
-  document.removeEventListener('visibilitychange', updatePlayback)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
   document.fonts.removeEventListener('loadingdone', refreshFontLayout)
   if (snapRaf) cancelAnimationFrame(snapRaf)
   if (scrollTimer) clearTimeout(scrollTimer)
   if (snapTimer) clearTimeout(snapTimer)
   stopMotion()
+  clearRowMotion()
   cancelAnimationFrame(sweepRaf)
   sweepLines.clear()
   resizeObserver?.disconnect()
@@ -957,6 +1018,13 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* A row's spring moves its box without invalidating the styles of every glyph inside it. */
+@property --scroll-y {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 .lyric-viewport {
   position: relative;
   min-height: 0;

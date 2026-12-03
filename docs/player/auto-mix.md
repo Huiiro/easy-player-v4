@@ -4,7 +4,7 @@ Enable Crossfade and Auto Mix (formerly Adaptive timing). The configured overlap
 
 ## Analysis and cache
 
-The engine scans the last 60 seconds in 100ms RMS blocks, extending backwards in 30-second windows when the entire window is silent, up to 180 seconds total. Trailing silence of at least 600ms is trimmed with a 150ms guard. The threshold is max(-80 dBFS, 0.3% of peak block RMS). Silent intros are trimmed with a 50ms guard; this offset survives seeks and is included in the incoming source position. When an outro has already faded substantially, the handoff can move to the last useful energy (30% of the scanned peak), bounded by eight seconds or the configured overlap plus two seconds. This avoids transitioning only after musical energy has disappeared.
+The engine scans the last 60 seconds in 100ms RMS blocks, extending backwards in 30-second windows when the entire window is silent, up to 180 seconds total. Trailing silence of at least 600ms is trimmed with a 150ms guard. The threshold is max(-80 dBFS, 0.3% of peak block RMS). Quiet audible outros keep their natural endpoint. Silent intros are trimmed with a 50ms guard. This offset survives seeks and is included in the incoming source position.
 
 Independent local musical analysis examines up to 24 seconds before the last audible block and 24 seconds of the next intro. A 10ms onset envelope is fitted to candidate beat grids from 65 to 180 BPM. At least eight onsets, support in both halves of the region, and high grid coverage are required. Confidence below 0.78 prevents beat matching. Repeated four-beat accent grouping is used only when supported by both regions; this is not a trained downbeat or phrase-boundary detector and does not assume every track is 4/4.
 
@@ -18,7 +18,7 @@ A thread-safe, bounded 16-entry in-memory LRU caches musical descriptors by path
 - **Staged overlap / harmonic staged:** unavailable beat matching or conflicting keys still produce an audible overlap. The nominal overlap is the configured duration, reduced by at most 25% for dissimilar material, capped at 12 seconds and half the incoming track duration. A five-second setting therefore usually gives 3.75 to five seconds instead of the previous 0.8 to 1.5 seconds. Very short requested durations (up to 500ms) remain unchanged. The key compatibility rules still govern beat matching (same key, adjacent fifths in the same mode, relative major/minor).
 - **Late short:** only genuinely late preparation shortens to the remaining time. If already inside trailing silence, schedule a 50ms handoff after the next undecoded frame. Previously buffered audio is not discarded.
 
-Adaptive overlaps preserve full-band equal-power envelopes for both sources throughout the overlap. The previous delayed midrange entrance suppressed voices together with instruments; it has been removed. A gentle bass timing correction is limited to a 110Hz low-pass band and 30-35% correction strength, retaining the unfiltered envelope for at least 65% of the bass. Bass trades near the midpoint (42-58%) without suppressing the vocal body or consonants. Filter state persists between decoder blocks and resets on plan/seek changes. This is broad frequency routing, not stem separation or reliable isolation of vocals/drums. Fixed crossfades remain broadband equal-power.
+Adaptive overlaps preserve full-band equal-power envelopes for both sources throughout the overlap. A bass timing correction applies to a 110Hz low-pass band at 15–20% strength, retaining at least 80% of the full-band envelope in the bass. The low-frequency handoff spans 25–75% of the overlap. Filter state persists between decoder blocks and resets on plan or seek changes. Fixed crossfades use broadband equal-power envelopes.
 
 ## Rendering and playback
 
@@ -43,6 +43,8 @@ SoundTouch tempo API reference: https://www.surina.net/soundtouch/README.html
 Voice-band regression measures incoming and outgoing components at 120, 250, 500, 1000, 2000 and 3500Hz at multiple transition positions. Each must stay within 2dB of its full-band equal-power reference; it catches the former midrange suppression while the audible-overlap and continuity checks remain in place. This verifies band retention, not isolated vocal recognition.
 
 ## Optional local vocal protection
+
+The worker checks the outgoing mixture's energy before running the longer tail analysis. When the tail will stay in place, it separates only the requested overlap. When the tail or intro needs wider analysis, a selected overlap fully covered by that analysis reuses its sample-aligned vocal estimate. Existing cached stems can be loaded without importing the model.
 
 A local Demucs `htdemucs` worker now separates only the two transition regions into a vocal estimate and residual accompaniment. Each region includes up to three seconds of surrounding context; the requested overlap is at most twelve seconds. The original mixture minus the vocal estimate is used as accompaniment, so the two components reconstruct the mixture without independently normalizing stems.
 

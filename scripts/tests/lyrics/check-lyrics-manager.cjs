@@ -503,6 +503,9 @@ async function runFixture() {
       host.style.setProperty('--lrc-size', '24px')
       window.managerUi.lyricsStyle = 'none'
       await wait()
+      const viewport = first.closest('.lyric-viewport')
+      const track = viewport.querySelector('.lyric-track')
+      const initialScroll = viewport.scrollTop
       window.managerUi.reduceMotion = false
       lyricState.currentTime = 2100
       const hasSpringOffset = () =>
@@ -512,11 +515,25 @@ async function runFixture() {
         })
       for (let i = 0; i < 20 && !hasSpringOffset(); i++) await wait(25)
       check(hasSpringOffset(), 'the default lyric style retains per-line spring scrolling')
+      check(
+        !!track.style.transform && viewport.scrollTop === initialScroll,
+        'a short lyric scroll moves the track before committing the native scroll position'
+      )
       window.managerUi.reduceMotion = true
       await wait()
       check(
-        rows.every((row) => getComputedStyle(row).transform === 'none'),
+        !track.style.transform && rows.every((row) => getComputedStyle(row).transform === 'none'),
         'reduced motion skips per-line spring scrolling'
+      )
+      window.managerUi.reduceMotion = false
+      lyricState.currentTime = 0
+      for (let i = 0; i < 20 && !track.style.transform; i++) await wait(25)
+      check(!!track.style.transform, 'seeking backward starts a fresh lyric scroll')
+      const visualScroll = viewport.scrollTop - new DOMMatrix(getComputedStyle(track).transform).m42
+      viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: 15 }))
+      check(
+        !track.style.transform && Math.abs(viewport.scrollTop - visualScroll) <= 1,
+        'manual wheel scrolling starts from the position visible during the lyric animation'
       )
       window.managerUi.lyricsStyle = 'follow'
       window.managerUi.reduceMotion = false

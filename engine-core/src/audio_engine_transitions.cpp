@@ -118,6 +118,16 @@ bool AudioEngine::set_next_track(const std::string& file_path, const std::string
     return ready;
 }
 
+int64_t AudioEngine::planned_transition_start_frame() const {
+    std::lock_guard<std::mutex> lock(decoder_mutex_);
+    if (auto_fade_end_frame_ > 0) return std::max<int64_t>(0, auto_fade_end_frame_ - auto_fade_frames_);
+    const int64_t duration = decoder_.total_samples();
+    const int64_t overlap = crossfade_enabled_.load(std::memory_order_acquire) && crossfade_speed_supported()
+        ? static_cast<int64_t>(decoder_.track_info().sample_rate) * crossfade_ms_.load(std::memory_order_acquire) / 1000
+        : 0;
+    return std::max<int64_t>(0, duration - overlap);
+}
+
 bool AudioEngine::switch_to_next_decoder_locked() {
     // The renderer owns the queue, so an unavailable native "next" decoder
     // is not a request to replay the current file. Seeking back to zero here
@@ -132,6 +142,16 @@ bool AudioEngine::switch_to_next_decoder_locked() {
     const int64_t fade = mixed
         ? next_decoder_.position()
         : 0;
+    if (transition_rendered_cb_) {
+        transition_rendered_cb_({
+            mixed ? crossfade_render_start_frame_ : total,
+            total,
+            mixed && auto_fade_end_frame_ > 0 ? auto_fade_incoming_start_frame_ : 0,
+            std::max<int64_t>(0, next_decoder_.total_samples() - fade),
+            mixed && auto_fade_end_frame_ > 0,
+            mixed && crossfade_render_used_vocals_
+        });
+    }
     LOG_DEBUG("Track transition: source=" + current.file_path +
         ", next=" + next.file_path +
         ", mode=" + (mixed ? (auto_fade_end_frame_ > 0 ? "auto crossfade" : "fixed crossfade") : "gapless") +

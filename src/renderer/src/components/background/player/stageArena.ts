@@ -31,6 +31,7 @@ interface Spectator {
   size: number
   cheerDelay: number
   cheerTierWeight: number
+  floorCenterWeight: number
 }
 interface CrowdBlock {
   people: Spectator[]
@@ -102,7 +103,8 @@ function spectator(crowdRandom: () => number, position: WorldPoint, tier = -1): 
     cheerDelay:
       Math.min(0.1, Math.abs(x) * 0.00075 + Math.max(0, -z - 6) * 0.00045) +
       (phase / (Math.PI * 2) - 0.5) * 0.17,
-    cheerTierWeight: (tier + 1) / tiers.length
+    cheerTierWeight: (tier + 1) / tiers.length,
+    floorCenterWeight: tier < 0 ? Math.max(0, Math.min(1, (46 - Math.abs(x)) / 26)) : 0
   }
 }
 
@@ -505,17 +507,83 @@ const stickDirections = Array.from({ length: lightstickAngles }, (_, index) => {
   return [Math.sin(angle), -Math.cos(angle)] as const
 })
 
-export function drawCrowd(
-  ctx: Context,
+interface ProjectedSpectator {
+  person: Spectator
+  position: ScreenPoint
+  radius: number
+}
+
+export function projectCrowd(
   { floor, stands }: ArenaGeometry,
   project: Project,
   width: number,
   height: number,
+  front: boolean
+): ProjectedSpectator[] {
+  const visible: ProjectedSpectator[] = []
+  for (const block of front ? floor : stands) {
+    if (!crowdBlockVisible(block, project, width, height)) continue
+    for (const person of block.people) {
+      const position = project(person.position)
+      if (
+        !position ||
+        position.x < -30 ||
+        position.x > width + 30 ||
+        position.y < 0 ||
+        position.y > height + 36
+      )
+        continue
+      const radius = Math.min(14, Math.max(0.55, (height * person.size * 0.135) / position.depth))
+      visible.push({ person, position, radius })
+    }
+  }
+  return visible
+}
+
+export function drawCrowdBodies(
+  ctx: Context,
+  crowd: readonly ProjectedSpectator[],
   front: boolean,
   occlude: SpriteOcclusion,
-  cheer: StageCheerFrame,
+  palette: CheerPalette,
   bodies: readonly HTMLCanvasElement[]
 ): void {
+  ctx.fillStyle = palette.shade(front ? '#090e11' : '#1f2c31')
+  for (const { person, position: p, radius } of crowd) {
+    if (radius < 0.9) continue
+    const silhouette = radius >= (front ? 1.25 : 2.05)
+    const body: SpriteBounds = silhouette
+      ? [p.x - radius * 2.5, p.y - radius * 1.4, radius * 5, radius * 5.7]
+      : [p.x - radius * 0.6, p.y - radius * 0.5, radius * 1.55, radius * (front ? 1.8 : 1.3)]
+    const cutouts = occlude(body, p.depth)
+    if (cutouts === null) continue
+    const clipped = beginStageClip(ctx, body, cutouts)
+    if (silhouette) ctx.drawImage(bodies[Number(person.light <= 0.61)], ...body)
+    else ctx.fillRect(...body)
+    if (clipped) ctx.restore()
+  }
+}
+
+export function sampleCrowd(
+  crowd: ProjectedSpectator[],
+  limit: number
+): readonly ProjectedSpectator[] {
+  if (crowd.length <= limit) return crowd
+  // Keep the sample spread across the visible rows and blocks, with a stable density per shot.
+  const random = randomSequence(622)
+  const stride = crowd.length / limit
+  return Array.from({ length: limit }, (_, index) => crowd[Math.floor((index + random()) * stride)])
+}
+
+export function drawCrowdLights(
+  ctx: Context,
+  crowd: readonly ProjectedSpectator[],
+  project: Project,
+  occlude: SpriteOcclusion,
+  cheer: StageCheerFrame
+): void {
+  const { beat, strength, period, previousPeriod, periodBlend, lights } = cheer
+  if (!lights.density || !lights.brightness || !crowd.length) return
   const atmosphere = cheer.palettes[0]
   const opacityLevels = 3
   const colors = cheer.palettes.map((palette, index) => ({
@@ -528,20 +596,18 @@ export function drawCrowd(
       near: [] as { sourceX: number; area: SpriteBounds; cutouts: StageCutouts }[]
     }))
   }))
-  const blocks = front ? floor : stands
-  const { beat, strength, period, previousPeriod, periodBlend, lights } = cheer
   const density = lights.density / 100
   const brightness = lights.brightness / 100
   const variation = 2 * (1 - lights.uniformity / 100)
-  const tierCoverage = 0.4 * density * (1 - density)
+  const innerFloorCoverage = density + 0.28 * density * (1 - density)
+  const outerFloorCoverage = density - 0.08 * density * density
+  const floorCoverageRange = innerFloorCoverage - outerFloorCoverage
+  const upperStandFalloff = 0.2 * density ** 3
   ctx.save()
   ctx.lineCap = 'round'
   ctx.strokeStyle = atmosphere.shade('#222129')
-  const bodyColor = front ? '#090e11' : '#1f2c31'
-  ctx.fillStyle = atmosphere.shade(bodyColor)
-  for (const block of blocks) {
-    if (!crowdBlockVisible(block, project, width, height)) continue
-    for (const {
+  for (const { person, radius } of crowd) {
+    const {
       position,
       wrist,
       light,
@@ -549,68 +615,54 @@ export function drawCrowd(
       phase,
       colorMix,
       cheerDelay,
-      cheerTierWeight
-    } of block.people) {
-      const p = project(position)
-      if (!p || p.x < -30 || p.x > width + 30 || p.y < 0 || p.y > height + 36) continue
-      const radius = Math.min(14, Math.max(0.55, (height * size * 0.135) / p.depth))
-      const silhouette = radius >= (front ? 1.25 : 2.05)
-      // At this distance a body is only a dark pixel against the seat rows.
-      if (radius >= 0.9) {
-        const body: SpriteBounds = silhouette
-          ? [p.x - radius * 2.5, p.y - radius * 1.4, radius * 5, radius * 5.7]
-          : [p.x - radius * 0.6, p.y - radius * 0.5, radius * 1.55, radius * (front ? 1.8 : 1.3)]
-        const bodyCutouts = occlude(body, p.depth)
-        if (bodyCutouts !== null) {
-          const clipped = beginStageClip(ctx, body, bodyCutouts)
-          if (silhouette) ctx.drawImage(bodies[Number(light <= 0.61)], ...body)
-          else ctx.fillRect(...body)
-          if (clipped) ctx.restore()
-        }
-      }
-      // Use each seat's fixed light value so changing density never shuffles the crowd.
-      if (!brightness || !density || light < 1 - density - tierCoverage * cheerTierWeight) continue
-      const localBeat = beat - cheerDelay * variation
-      const effort = (0.89 + 0.11 * variation * Math.cos(localBeat * Math.PI - phase)) * strength
-      const reach = cheerReach(localBeat, period, previousPeriod, periodBlend)
-      const lift = reach * effort
-      const side = phase > 4.4 ? -1 : 1
-      const [x, y, z] = position
-      const armOffset = (wrist[0] - x) * 0.22 * variation
-      const lamp = project([
-        x + side * (0.59 - lift * 0.2) + armOffset,
-        y - 0.37 + 0.22 * cheerTierWeight + (1.37 + (size - 1) * 0.58 * variation) * lift,
-        z + 0.22 + lift * 0.25
-      ])
-      if (!lamp) continue
-      const half = Math.min(
-        20,
-        Math.max(3 + 0.52 * cheerTierWeight, radius * (2.16 + 0.13 * cheerTierWeight))
-      )
-      const area: SpriteBounds = [lamp.x - half, lamp.y - half * 1.3, half * 2, half * 2]
-      const cutouts = occlude(area, lamp.depth)
-      if (cutouts === null) continue
-      if (silhouette && radius >= 2.4) {
-        const shoulder = project([x + side * 0.23, y - 0.27, z])
-        const elbow = project([x + side * (0.65 - 0.16 * lift), y - 0.64 + 0.85 * lift, z + 0.11])
-        if (shoulder && elbow) drawCheerArm(ctx, shoulder, elbow, lamp, radius * 0.42, occlude)
-      }
-      const wristLag =
-        (reach - cheerReach(localBeat - 0.09, period, previousPeriod, periodBlend)) * effort
-      const tilt = side * (0.31 - 0.22 * lift - 0.55 * wristLag)
-      const angle = Math.round((0.5 + tilt * 0.5) * (lightstickAngles - 1))
-      const glow = light + 0.14 * cheerTierWeight
-      const group = glow > 0.83 ? 2 : glow > 0.61 ? 1 : 0
-      const batch = colors[Math.floor(colorMix * colors.length)].batches[group]
-      // The distant light tube and its halo can share strokes whenever the sprite is unobstructed.
-      if (half <= 4.4 && !cutouts.length) {
-        const [dx, dy] = stickDirections[angle]
-        batch.distant.moveTo(lamp.x + dx * half * 0.15, lamp.y + dy * half * 0.15)
-        batch.distant.lineTo(lamp.x + dx * half * 0.85, lamp.y + dy * half * 0.85)
-        batch.hasDistant = true
-      } else {
-        batch.near.push({ sourceX: angle * lightstickSpriteSize, area, cutouts })
-      }
+      cheerTierWeight,
+      floorCenterWeight
+    } = person
+    // Use each seat's fixed light value so changing density never shuffles the crowd.
+    const coverage = cheerTierWeight
+      ? density - upperStandFalloff * cheerTierWeight
+      : outerFloorCoverage + floorCoverageRange * floorCenterWeight
+    if (light < 1 - coverage) continue
+    const localBeat = beat - cheerDelay * variation
+    const effort = (0.89 + 0.11 * variation * Math.cos(localBeat * Math.PI - phase)) * strength
+    const reach = cheerReach(localBeat, period, previousPeriod, periodBlend)
+    const lift = reach * effort
+    const side = phase > 4.4 ? -1 : 1
+    const [x, y, z] = position
+    const armOffset = (wrist[0] - x) * 0.22 * variation
+    const lamp = project([
+      x + side * (0.59 - lift * 0.2) + armOffset,
+      y - 0.37 + 0.22 * cheerTierWeight + (1.37 + (size - 1) * 0.58 * variation) * lift,
+      z + 0.22 + lift * 0.25
+    ])
+    if (!lamp) continue
+    const half = Math.min(
+      20,
+      Math.max(3 + 0.52 * cheerTierWeight, radius * (2.16 + 0.13 * cheerTierWeight))
+    )
+    const area: SpriteBounds = [lamp.x - half, lamp.y - half * 1.3, half * 2, half * 2]
+    const cutouts = occlude(area, lamp.depth)
+    if (cutouts === null) continue
+    if (radius >= 2.4) {
+      const shoulder = project([x + side * 0.23, y - 0.27, z])
+      const elbow = project([x + side * (0.65 - 0.16 * lift), y - 0.64 + 0.85 * lift, z + 0.11])
+      if (shoulder && elbow) drawCheerArm(ctx, shoulder, elbow, lamp, radius * 0.42, occlude)
+    }
+    const wristLag =
+      (reach - cheerReach(localBeat - 0.09, period, previousPeriod, periodBlend)) * effort
+    const tilt = side * (0.31 - 0.22 * lift - 0.55 * wristLag)
+    const angle = Math.round((0.5 + tilt * 0.5) * (lightstickAngles - 1))
+    const glow = light + 0.14 * cheerTierWeight
+    const group = glow > 0.83 ? 2 : glow > 0.61 ? 1 : 0
+    const batch = colors[Math.floor(colorMix * colors.length)].batches[group]
+    // The distant light tube and its halo can share strokes whenever the sprite is unobstructed.
+    if (half <= 4.4 && !cutouts.length) {
+      const [dx, dy] = stickDirections[angle]
+      batch.distant.moveTo(lamp.x + dx * half * 0.15, lamp.y + dy * half * 0.15)
+      batch.distant.lineTo(lamp.x + dx * half * 0.85, lamp.y + dy * half * 0.85)
+      batch.hasDistant = true
+    } else {
+      batch.near.push({ sourceX: angle * lightstickSpriteSize, area, cutouts })
     }
   }
   for (let group = 0; group < opacityLevels; group++) {

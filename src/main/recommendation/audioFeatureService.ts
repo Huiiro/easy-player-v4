@@ -1,7 +1,5 @@
 import { existsSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
 import { availableParallelism } from 'node:os'
-import { isAbsolute } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import type Database from 'better-sqlite3'
 import type { TempoRescanResult } from '../../shared/recommendationAudio'
@@ -10,7 +8,7 @@ import {
   type DspAudioFeatures
 } from '../../../packages/recommendation-core/src'
 import { isPlaybackOnly, onPlaybackModeChanged } from '../service/playbackMode'
-import { decodeAnalysisAudio } from './audioDecode'
+import { audioFileVersion as fileVersion, decodeAnalysisAudio } from './audioDecode'
 import { getAudioLabReferenceBpm } from './audioLab'
 import { createAudioFeatureStore, type AudioLibraryRow } from './audioStore'
 import { createAudioWorker } from './audioWorkerClient'
@@ -27,16 +25,6 @@ type AudioWorker = ReturnType<typeof createAudioWorker>
 
 function newScanCounts(): Record<ScanOutcome, number> {
   return { ready: 0, noSignal: 0, failed: 0, cached: 0, missing: 0, changed: 0 }
-}
-
-async function fileVersion(file: string, duration: number | null): Promise<string | null> {
-  if (!isAbsolute(file)) return null
-  try {
-    const info = await stat(file)
-    return info.isFile() ? `${info.size}:${info.mtimeMs}:${info.ctimeMs}:${duration ?? ''}` : null
-  } catch {
-    return null
-  }
 }
 
 export function startAudioFeatureService(

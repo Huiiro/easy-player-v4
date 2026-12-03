@@ -7,7 +7,8 @@ import {
   resolvePlayerCheerColor,
   resolvePlayerCheerColorMode,
   resolvePlayerCheerColors,
-  resolvePlayerCheerLights
+  resolvePlayerCheerLights,
+  resolvePlayerFrostedGlassSettings
 } from '@/constants'
 
 export const INTERFACE_EFFECTS = ['none', 'frosted-glass', 'liquid-glass-studio'] as const
@@ -33,6 +34,9 @@ export function deserializeUIPreferences(value: string): Record<string, unknown>
     playerCheerColorMode: resolvePlayerCheerColorMode(preferences.playerCheerColorMode),
     playerCheerColors: resolvePlayerCheerColors(preferences.playerCheerColors),
     playerCheerLights: resolvePlayerCheerLights(preferences.playerCheerLights),
+    playerFrostedGlassSettings: resolvePlayerFrostedGlassSettings(
+      preferences.playerFrostedGlassSettings
+    ),
     playerLayout: preferences.playerLayout === 'bottom' ? 'bottom' : 'classic',
     playerLyricPosition: resolvePlayerLyricPosition(preferences.playerLyricPosition),
     showSongListTags: preferences.showSongListTags !== false,

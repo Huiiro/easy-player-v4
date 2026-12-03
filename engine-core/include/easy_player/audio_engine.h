@@ -73,6 +73,11 @@ struct AutoMixStemRequest {
     bool vocal_cue = true;
 };
 
+struct TransitionRenderDetails {
+    int64_t outgoing_start_frame, outgoing_end_frame, incoming_start_frame, incoming_frames_remaining;
+    bool adaptive, vocals;
+};
+
 class AudioEngine {
 public:
     static constexpr const char* kVersion = "1.0.6";
@@ -140,8 +145,10 @@ public:
     bool set_transition_config(const TransitionConfig& config);
     bool set_next_track(const std::string& file_path, const std::string& source_path = "");
     bool auto_mix_preparing() const { return auto_mix_active_.load(std::memory_order_acquire) != 0; }
-    AutoMixStemRequest auto_mix_stem_request() const;
-    bool set_auto_mix_vocals(uint64_t revision, const std::string& out_path, const std::string& in_path, int64_t cue_frame = -1, int64_t out_start_frame = -1);
+    int64_t planned_transition_start_frame() const;
+    AutoMixStemRequest auto_mix_stem_request(bool fixed_timing = false) const;
+    bool set_auto_mix_vocals(uint64_t revision, const std::string& out_path, const std::string& in_path,
+        int64_t cue_frame = -1, int64_t out_start_frame = -1, bool fixed_timing = false);
     TransitionConfig transition_config() const {
         return {gapless_enabled_.load(std::memory_order_acquire),
                 crossfade_enabled_.load(std::memory_order_acquire),
@@ -203,11 +210,14 @@ public:
     using ErrorCallback = std::function<void(int code, const std::string& msg)>;
     using LogCallback = std::function<void(int level, const std::string& msg)>;
     using TrackEndedCallback = std::function<void(const std::string& reason, const std::string& file_path)>;
+    using TransitionRenderedCallback = std::function<void(const TransitionRenderDetails&)>;
 
     void set_state_callback(StateChangedCallback cb) { state_cb_ = std::move(cb); }
     void set_position_callback(PositionCallback cb) { pos_cb_ = std::move(cb); }
     void set_error_callback(ErrorCallback cb) { error_cb_ = std::move(cb); }
     void set_track_ended_callback(TrackEndedCallback cb) { track_ended_cb_ = std::move(cb); }
+    // Called on the decoder thread during handoff. Set before starting playback.
+    void set_transition_rendered_callback(TransitionRenderedCallback cb) { transition_rendered_cb_ = std::move(cb); }
 
 private:
     void set_state(EngineState new_state);
@@ -292,6 +302,8 @@ private:
     std::atomic<bool> transition_active_{false};
     bool crossfade_target_warned_ = false;
     bool crossfade_started_logged_ = false;
+    int64_t crossfade_render_start_frame_ = 0;
+    bool crossfade_render_used_vocals_ = false;
     std::vector<float> transition_work_buffer_;
     std::unique_ptr<RingBuffer> ring_buffer_;
     // Encoded transport path. Never share this queue with PCM/DSP buffers.
@@ -368,6 +380,7 @@ private:
     PositionCallback pos_cb_;
     ErrorCallback error_cb_;
     TrackEndedCallback track_ended_cb_;
+    TransitionRenderedCallback transition_rendered_cb_;
 
     // The audio callback only sets these atomics.  State changes and logging
     // are dispatched by the position timer, never from the real-time thread.
